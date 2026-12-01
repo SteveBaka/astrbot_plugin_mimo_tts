@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import random
 import re
 import time
 from functools import partial
@@ -158,21 +157,8 @@ class MiMoTTSPlugin(Star):
     def _get_effective_audio_format(self, uid: str) -> str:
         return self.user_state.get_effective_audio_format(uid)
 
-    def _is_tts_active(self, uid: str) -> bool:
-        """仅概率路径（兼容旧调用）；自动钩子请用 _should_auto_tts。"""
-        if not self.config.get("auto_tts", True):
-            return False
-        if not self._get_user_settings(uid).get("tts_enabled", True):
-            return False
-        probability = self.config.probability
-        if probability <= 0:
-            return False
-        if probability >= 1:
-            return True
-        return random.random() < probability
-
     def _should_auto_tts(self, event: AstrMessageEvent, uid: str) -> bool:
-        """统一自动 TTS 决策（Issue #11：智能 adaptive / 经典概率）。"""
+        """统一自动配音决策（出音来源 OR 合成）。"""
         from .core.adaptive_tts import should_auto_tts
 
         return should_auto_tts(self, event, uid)

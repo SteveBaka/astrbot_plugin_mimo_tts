@@ -490,9 +490,7 @@ class ConfigManager:
         # Output settings
         "probability": 0.8,
         "auto_tts": True,
-        # Issue #11 智能控制面：off=概率；on=按 adaptive_triggers（不掷骰）
-        "smart_auto_tts_mode": False,
-        # voice_input=语音强制出音（需智能模式）；nl_voice=自然语言朗读（勾选即生效）
+        # 出音来源多选：voice_input=语音输入强制出音；nl_voice=显式朗读管路；dice=概率出音
         "adaptive_triggers": ["voice_input"],
         "send_text_with_tts": True,
         "send_text_async": False,
@@ -590,6 +588,26 @@ class ConfigManager:
             self._flat["adaptive_triggers"] = items
             self._set_nested("adaptive_triggers", items)
             legacy_changed = True
+
+        # 旧 smart_auto_tts_mode=true → 回填 voice_input（等价旧行为：只认语音输入）
+        if self._flat.pop("smart_auto_tts_mode", False):
+            raw = self._flat.get("adaptive_triggers", ["voice_input"])
+            items = (
+                [str(x) for x in raw]
+                if isinstance(raw, (list, tuple))
+                else [
+                    p.strip()
+                    for p in re.split(r"[\s,，、]+", str(raw or ""))
+                    if p.strip()
+                ]
+            )
+            if "voice_input" not in items:
+                items.append("voice_input")
+                self._flat["adaptive_triggers"] = items
+                self._set_nested("adaptive_triggers", items)
+            legacy_changed = True
+        if isinstance(self._cfg.get("output_settings"), dict):
+            self._cfg["output_settings"].pop("smart_auto_tts_mode", None)
 
         # 旧 nl_voice_command=true → 并入 adaptive_triggers（统一控制面）
         if self._flat.get("nl_voice_command"):
@@ -872,13 +890,8 @@ class ConfigManager:
         return max(0.0, min(1.0, value))
 
     @property
-    def smart_auto_tts_mode(self) -> bool:
-        """Issue #11：智能自适应自动 TTS（on=不掷骰，按 triggers）。"""
-        return bool(self._flat.get("smart_auto_tts_mode", False))
-
-    @property
     def adaptive_triggers(self) -> list:
-        """智能触发条件（list+checkbox；兼容旧字符串）。"""
+        """出音来源（list+checkbox；兼容旧字符串）。"""
         raw = self._flat.get("adaptive_triggers", ["voice_input"])
         if isinstance(raw, (list, tuple)):
             return [str(x) for x in raw]

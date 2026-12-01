@@ -155,16 +155,16 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       title: '输出设置', ic: 'adjustments',
       fields: [
         { key: 'auto_tts', label: '自动 TTS', type: 'bool', hint: '拦截 LLM 回复生成语音' },
-        { key: 'smart_auto_tts_mode', label: '智能自适应模式', type: 'bool', hint: '开启后自动回复不按「触发概率」掷骰，改按「语音输入」触发；自然语言朗读勾选后不必开本开关' },
         {
           key: 'adaptive_triggers',
-          label: '智能触发条件',
+          label: '出音来源',
           type: 'multi',
           options: [
-            { value: 'voice_input', label: '语音输入（需开智能模式；用户发语音→强制出音，纯文字不出）' },
-            { value: 'nl_voice', label: '自然语言朗读（「用语音说/朗读/念…」→ 直接合成，不进 LLM）' }
+            { value: 'voice_input', label: '语音输入（用户发语音→本条回复强制出音）' },
+            { value: 'nl_voice', label: '自然语言朗读（「用语音说/朗读/念…」→ 直接合成，不进 LLM）' },
+            { value: 'dice', label: '触发概率掷骰（自动配音）' }
           ],
-          hint: '可多选；自然语言朗读选中即生效，不必先开智能模式'
+          hint: '可多选，彼此 OR 共存；勾选掷骰后由「自动配音触发概率」决定本条回复是否出音'
         },
         { key: 'stream_llm_tts_compat', label: '流式输出自动 TTS 兼容', type: 'bool', hint: 'AstrBot 开启流式输出时仍自动补音；文字由平台直播，插件只发全文一条音。与「文本分段」二选一' },
         { key: 'tts_stream_synthesis', label: 'MiMO TTS API 流式合成（实验）', type: 'bool', hint: '仅 default 模型、非唱歌路径请求 stream=true；clone/design 恒非流式。失败自动降级非流式' },
@@ -174,7 +174,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         { key: 'audio_format', label: '音频格式', type: 'select', options: ['wav', 'mp3', 'ogg'] },
         { key: 'emotion_override', label: '默认情感覆盖', type: 'text', hint: '留空=自动检测' },
         { key: 'tts_example_inject', label: 'TTS 风格示例注入', type: 'bool', hint: '开启后按当前情感（emotion）匹配风格示例池，将画面感示例并入 user 控制通道。默认关闭：避免未经实测改变播报风格' },
-        { key: 'probability', label: '自动 TTS 触发概率', type: 'slider', min: 0, max: 1, step: 0.1, hint: '经典模式（智能自适应关闭）时生效；开启智能模式后本项不参与判定' }
+        { key: 'probability', label: '自动配音触发概率', type: 'slider', min: 0, max: 1, step: 0.1, hint: '勾选出音来源「触发概率掷骰（自动配音）」后生效；与「分段语音概率」相乘' }
       ]
     },
     {
