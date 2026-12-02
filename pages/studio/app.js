@@ -152,6 +152,17 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       ]
     },
     {
+      title: '创作型语音', ic: 'sparkles',
+      fields: [
+        { key: 'creative_enabled', label: '创作型语音（mimo_story_tts）', type: 'bool', hint: '开启后需在 AstrBot 工具面板启用 mimo_story_tts；「用小花的语气读一段睡前小故事」等创作请求由 LLM 生成正文并朗读' },
+        { key: 'creative_llm_provider', label: '创作 LLM Provider', type: 'text', hint: '留空使用当前对话模型；生成正文会写入对话历史' },
+        { key: 'creative_prompt', label: '创作提示词模板', type: 'textarea', hint: '{brief}=用户创作要求、{length}=篇幅说明；留空用内置模板' },
+        { key: 'creative_max_chars', label: '创作正文长度上限（字）', type: 'number', hint: '允许 50~2000，超出截断' },
+        { key: 'creative_cooldown', label: '创作语音冷却（秒）', type: 'number', hint: '同一会话两次触发的最小间隔，防刷屏；0=不限制' },
+        { key: 'creative_timeout', label: '创作 LLM 超时（秒）', type: 'number', hint: '超时放弃本次创作与语音；0=不限制' }
+      ]
+    },
+    {
       title: '输出设置', ic: 'adjustments',
       fields: [
         { key: 'auto_tts', label: '自动 TTS', type: 'bool', hint: '拦截 LLM 回复生成语音' },

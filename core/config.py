@@ -464,6 +464,13 @@ class ConfigManager:
         "nl_sing_enabled": False,
         "nl_sing_cooldown": 30,
         "nl_sing_tool": False,
+        # 创作型自然语言（LLM 工具 mimo_story_tts，默认关）
+        "creative_enabled": False,
+        "creative_llm_provider": "",
+        "creative_prompt": "",
+        "creative_max_chars": 600,
+        "creative_cooldown": 30,
+        "creative_timeout": 30,
         "tts_output_mode": "default",
         "tts_example_inject": False,
         "director_enabled": False,
@@ -872,6 +879,43 @@ class ConfigManager:
     def nl_sing_tool(self) -> bool:
         """NL 唱歌 LLM 工具兜底开关（需与 nl_sing_enabled 同时开启）。"""
         return bool(self._flat.get("nl_sing_tool", False))
+
+    @property
+    def creative_enabled(self) -> bool:
+        return bool(self._flat.get("creative_enabled", False))
+
+    @property
+    def creative_llm_provider(self) -> str:
+        """创作专用 Provider：留空使用当前对话模型。"""
+        return str(self._flat.get("creative_llm_provider", "") or "")
+
+    @property
+    def creative_prompt(self) -> str:
+        return str(self._flat.get("creative_prompt", "") or "")
+
+    @property
+    def creative_max_chars(self) -> int:
+        try:
+            value = int(self._flat.get("creative_max_chars", 600))
+        except (ValueError, TypeError):
+            value = 600
+        return max(50, min(2000, value))
+
+    @property
+    def creative_cooldown(self) -> int:
+        try:
+            value = int(self._flat.get("creative_cooldown", 30))
+        except (ValueError, TypeError):
+            value = 30
+        return max(0, min(3600, value))
+
+    @property
+    def creative_timeout(self) -> int:
+        try:
+            value = int(self._flat.get("creative_timeout", 30))
+        except (ValueError, TypeError):
+            value = 30
+        return max(0, min(300, value))
 
     @property
     def nl_sing_cooldown(self) -> int:

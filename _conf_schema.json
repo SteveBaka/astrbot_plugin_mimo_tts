@@ -393,6 +393,49 @@
       }
     }
   },
+  "creative_settings": {
+    "description": "创作型语音",
+    "type": "object",
+    "items": {
+      "creative_enabled": {
+        "type": "bool",
+        "description": "创作型语音（LLM 工具 mimo_story_tts）",
+        "hint": "开启后 AstrBot 工具面板可启用 mimo_story_tts：用户说「用小花的语气读一段睡前小故事」等需要 LLM 先创作内容的请求时，先由 AstrBot LLM 生成正文写入对话历史，再发文字并合成语音。只朗读已有原文请用 /mimo_say",
+        "default": false
+      },
+      "creative_llm_provider": {
+        "type": "string",
+        "description": "创作 LLM Provider",
+        "hint": "留空使用当前会话的对话模型；经 context.llm_generate 产出的正文视为 AstrBot LLM 内容，会写入对话历史",
+        "default": "",
+        "_special": "select_provider"
+      },
+      "creative_prompt": {
+        "type": "text",
+        "description": "创作提示词模板",
+        "hint": "{brief}=用户创作要求、{length}=篇幅说明；留空用内置模板。输出正文不得含 Markdown 符号或解释文字",
+        "default": "你是一位专业的有声内容创作者。请根据用户的要求创作一段适合朗读的文本。\n要求：\n1. 直接输出正文，不要标题、解释、代码围栏或思考过程\n2. 内容口语化、适合耳朵听；用标点控制停顿，不要 Markdown 符号\n3. 严格遵守篇幅要求，不要超出\n4. 语气与角色设定融入叙事本身，不要额外写「语气说明」\n\n篇幅：{length}\n用户要求：{brief}"
+      },
+      "creative_max_chars": {
+        "type": "int",
+        "description": "创作正文长度上限（字）",
+        "hint": "截断 LLM 生成正文，避免长文合成成本与延迟；允许 50~2000",
+        "default": 600
+      },
+      "creative_cooldown": {
+        "type": "int",
+        "description": "创作语音冷却（秒）",
+        "hint": "同一会话两次触发的最小间隔，防止群里刷屏；0=不限制",
+        "default": 30
+      },
+      "creative_timeout": {
+        "type": "int",
+        "description": "创作 LLM 超时（秒）",
+        "hint": "超时则放弃本次创作与语音，不阻塞对话；0=不限制",
+        "default": 30
+      }
+    }
+  },
   "director_settings": {
     "description": "导演模式",
     "type": "object",

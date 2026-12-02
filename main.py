@@ -28,6 +28,7 @@ from .handlers.control import (
     handle_tts_on,
     handle_tts_restore,
 )
+from .handlers.creative_tts import handle_creative_tool
 from .handlers.director import handle_direct
 from .handlers.llm_response_tts import handle_llm_response_tts
 from .handlers.nl_sing import handle_nl_sing, handle_nl_sing_tool
@@ -279,6 +280,23 @@ class MiMoTTSPlugin(Star):
             lyrics(string): 歌词原文，一字不改
         """
         return await handle_nl_sing_tool(self, event, style, lyrics)
+
+    @filter.llm_tool(name="mimo_story_tts")
+    async def mimo_story_tts(
+        self,
+        event: AstrMessageEvent,
+        brief: str,
+        length: str = "medium",
+        style: str = "",
+    ):
+        """创作一段文字并朗读成语音。仅当用户要求「讲/读/编一段…」「用XX的语气读一段睡前小故事」等需要 LLM 先创作内容时调用；只朗读已有原文请用 /mimo_say 或「用语音说…」，唱歌请用 mimo_sing_song。
+
+        Args:
+            brief(string): 用户的创作要求原文，含内容与语气/角色要求
+            length(string): 篇幅 short=100字内 / medium=200-300字 / long=400-600字
+            style(string): 可选风格词（如「温柔」「深夜电台」），未指定传空字符串
+        """
+        return await handle_creative_tool(self, event, brief, length, style)
 
     # ── Command Handlers (delegated to handlers/) ──
 
