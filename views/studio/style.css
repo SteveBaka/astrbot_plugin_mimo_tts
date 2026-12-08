@@ -659,6 +659,20 @@ select.select-input { cursor: pointer; appearance: auto; }
 .btn-small:hover, .btn-sm:hover,
 .btn-small.active, .btn-sm.active { border-color: var(--accent); color: var(--accent); background: var(--accent-subtle); }
 
+/* .btn-small 在 .btn-primary 之后定义会覆盖底色，组合使用时显式还原主按钮样式 */
+.btn-primary.btn-small, .btn-primary.btn-sm {
+  padding: 6px 14px;
+  background: var(--accent);
+  border: 1px solid transparent;
+  color: #fff;
+  font-weight: 600;
+}
+.btn-primary.btn-small:hover, .btn-primary.btn-sm:hover {
+  background: var(--accent-hover);
+  border-color: transparent;
+  color: #fff;
+}
+
 .btn-danger-small, .btn-danger-sm {
   padding: 5px 12px;
   font-size: 12px;
@@ -830,6 +844,101 @@ select.select-input { cursor: pointer; appearance: auto; }
   border-top: 1px solid var(--border);
   padding-top: 12px;
   margin-top: 4px;
+}
+
+/* ── 风格档案编辑区（v2.7.0 分段表单） ── */
+.voice-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.profile-editor {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.profile-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.form-step {
+  display: flex;
+  gap: 14px;
+  padding: 16px 0;
+  border-bottom: 1px dashed rgba(42, 48, 72, 0.65);
+}
+.form-step:last-of-type { border-bottom: none; }
+.step-num {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border: 1px solid rgba(108, 138, 255, 0.28);
+}
+.step-body { flex: 1; min-width: 0; }
+.step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.step-toggle { margin-left: auto; }
+.step-hint {
+  margin: 4px 0 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.chan-tag {
+  padding-left: 8px;
+  border-left: 1px solid var(--border-light);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.field-note {
+  margin-left: 4px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.freeform-panel {
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px dashed rgba(108, 138, 255, 0.3);
+  border-radius: var(--radius-sm);
+  background: var(--accent-subtle);
+}
+.freeform-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.profile-editor-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
 .pool-json-panel {
   margin-bottom: 14px;

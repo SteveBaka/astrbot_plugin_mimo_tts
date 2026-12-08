@@ -176,3 +176,18 @@ def apply_voice_profile(uset: dict, profile: Optional[dict]) -> dict:
     if not overrides:
         return uset
     return {**uset, **overrides}
+
+
+def count_profile_usage(user_settings: dict) -> dict[str, int]:
+    """统计每个档案被多少会话引用（会话设置里的 ``profile_id``）。
+
+    供 WebUI 档案卡片显示「引用 N 个会话」；只读不改状态。
+    """
+    counts: dict[str, int] = {}
+    for settings in (user_settings or {}).values():
+        if not isinstance(settings, dict):
+            continue
+        profile_id = str(settings.get("profile_id", "") or "").strip()
+        if profile_id:
+            counts[profile_id] = counts.get(profile_id, 0) + 1
+    return counts

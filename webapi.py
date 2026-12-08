@@ -692,10 +692,21 @@ async def api_session_persona(plugin):
 
 
 async def api_list_profiles(plugin):
-    """风格档案列表。"""
+    """风格档案列表。
+
+    附带 ``usage``：引用该档案的会话数，供前端显示「引用 N 个会话」。
+    统计来自用户会话设置里的 ``profile_id``，不额外落库。
+    """
     from quart import jsonify
 
-    return jsonify({"profiles": plugin.config.voice_profiles})
+    from .core.voice_profile import count_profile_usage
+
+    usage = count_profile_usage(plugin.user_state.user_settings)
+    profiles = [
+        {**p, "usage": usage.get(str(p.get("id", "") or ""), 0)}
+        for p in plugin.config.voice_profiles
+    ]
+    return jsonify({"profiles": profiles})
 
 
 async def api_save_profile(plugin):

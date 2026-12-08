@@ -1042,6 +1042,12 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       const personaPick = ref('');
       const compileTarget = ref('style');
       const compiling = ref(false);
+      // 档案表单分区状态（v2.7.0 音色页重构）
+      const profileAdvanced = ref(false);
+      const freeformOpen = ref(false);
+      const freeformText = ref('');
+      const freeformTarget = ref('style');
+      const freeformBusy = ref(false);
 
       async function loadVoices() {
         loading.value = true;
@@ -1398,6 +1404,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
 
       function startEditProfile(p) {
         editingProfileId.value = p.id;
+        profileAdvanced.value = false;
+        freeformOpen.value = false;
         Object.assign(profileForm, {
           id: p.id || '',
           name: p.name || '',
@@ -1419,6 +1427,9 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       function newProfile() {
         resetProfileForm();
         editingProfileId.value = '__new__';
+        profileAdvanced.value = false;
+        freeformOpen.value = false;
+        freeformText.value = '';
       }
 
       async function saveProfile() {
@@ -1511,6 +1522,47 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         } finally {
           compiling.value = false;
         }
+      }
+
+      // ── 从一段描述解析并填入（LLM 只做录入辅助，保存的仍是字段） ──
+      function openFreeform() {
+        freeformOpen.value = true;
+        freeformText.value = freeformText.value || '';
+      }
+
+      async function applyFreeform() {
+        const text = (freeformText.value || '').trim();
+        if (!text) {
+          showError('先粘贴一段描述');
+          return;
+        }
+        if (freeformBusy.value) return;
+        freeformBusy.value = true;
+        const res = await apiPost('personas/compile', {
+          raw_prompt: text,
+          target: freeformTarget.value
+        });
+        freeformBusy.value = false;
+        if (!res || res.error) {
+          showError((res && res.error) || '解析失败，原文已保留，可手动填入');
+          return;
+        }
+        const profile = res.profile || {};
+        // 只填非空字段，不覆盖已手填内容；speed/pitch 由用户自己微调
+        const fill = (key, value) => {
+          const text = value === undefined || value === null ? '' : String(value).trim();
+          if (text) profileForm[key] = text;
+        };
+        fill('style_hint', profile.style_hint);
+        fill('design_description', profile.design_description);
+        fill('preview_text', profile.preview_text);
+        fill('clone_audio_tags', profile.clone_audio_tags);
+        fill('name', profile.name);
+        fill('voice', profile.voice);
+        fill('emotion', profile.emotion);
+        freeformOpen.value = false;
+        if (!editingProfileId.value) editingProfileId.value = '__new__';
+        showSuccess('已填入字段，请核对后保存');
       }
 
       function onCardCloneFileChange(voiceId, e) {
@@ -1613,6 +1665,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         profiles, profileLoading, editingProfileId, profileDeleteId,
         profileForm, newProfile, startEditProfile, saveProfile,
         deleteProfile, resetProfileForm, loadProfiles, previewProfileCard,
+        profileAdvanced, freeformOpen, freeformText, freeformTarget,
+        freeformBusy, openFreeform, applyFreeform,
         // 人格助手
         personas, personaPick, compileTarget, compiling, compileFromPersona
       };
@@ -1772,7 +1826,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
     <div class="persona-assist" style="border:1px solid var(--border);border-radius:8px;padding:12px;">
       <div class="section-title" style="font-size:13px;"><span v-html="icon('user-circle')"></span> 人格助手</div>
       <p style="color:var(--text-muted);font-size:12px;margin:6px 0 10px;">
-        读取 AstrBot 人格 prompt 一键生成草稿，改完再保存。运行时不读人格，不增加任何延迟。
+        读取 AstrBot 人格 prompt 生成一份草稿，生成后会自动填进下面第 2、5 步的字段，你改完再保存。运行时不读人格，不增加任何延迟。
       </p>
       <div class="form-grid">
         <div class="control-group">
@@ -1806,12 +1860,17 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         <div class="voice-info">
           <span class="voice-name">{{ p.name || p.id }}</span>
           <span class="badge design" v-if="p.design_description && !p.style_hint">音色描述</span>
-          <span class="badge clone" v-else-if="p.style_hint && !p.design_description">风格指令</span>
+          <span class="badge clone" v-else-if="p.style_hint && !p.design_description">朗读风格</span>
           <span class="badge default" v-else>混合</span>
           <span class="voice-id">{{ p.id }}</span>
-          <span v-if="p.source_persona_id" class="voice-id" style="opacity:.7;">源自人格 {{ p.source_persona_id }}</span>
         </div>
         <div class="voice-summary">{{ p.style_hint || p.design_description || '（空档案）' }}</div>
+        <div class="voice-meta">
+          <span v-if="p.voice">音色 {{ p.voice }}</span>
+          <span v-if="p.usage">引用 {{ p.usage }} 个会话</span>
+          <span v-else>未被会话引用</span>
+          <span v-if="p.source_persona_id">源自人格 {{ p.source_persona_id }}</span>
+        </div>
         <div class="voice-actions">
           <button class="btn-small" @click="previewProfileCard(p)" :disabled="previewingId === p.id">
             ▶ {{ previewingId === p.id ? '试听中…' : '试听' }}
@@ -1826,81 +1885,147 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       </div>
     </div>
 
-    <div v-if="editingProfileId" class="voice-card-edit" style="margin-top:14px;border-top:1px solid var(--border);padding-top:14px;">
-      <div class="section-title" style="font-size:13px;">
-        {{ editingProfileId === '__new__' ? '新建档案' : '编辑档案 ' + editingProfileId }}
+    <div v-if="editingProfileId" class="profile-editor">
+      <div class="profile-editor-head">
+        <span>{{ editingProfileId === '__new__' ? '新建档案' : '编辑档案 ' + editingProfileId }}</span>
+        <span class="badge default" v-if="profileForm.source_persona_id">草稿来自人格</span>
       </div>
-      <div class="form-grid">
-        <div class="control-group">
-          <label class="control-label">档案名</label>
-          <input type="text" v-model="profileForm.name" class="text-input" placeholder="如：深夜电台">
-        </div>
-        <div class="control-group">
-          <label class="control-label">音色</label>
-          <select v-model="profileForm.voice" class="select-input">
-            <option value="">不绑定（跟随会话）</option>
-            <option v-for="v in registeredVoices" :key="v.id" :value="v.id">{{ v.name || v.id }}（{{ v.type === 'design' ? '设计' : '克隆' }}）</option>
-            <option value="mimo_default">mimo_default</option>
-            <option value="冰糖">冰糖</option>
-            <option value="茉莉">茉莉</option>
-            <option value="苏打">苏打</option>
-            <option value="白桦">白桦</option>
-            <option value="Mia">Mia</option>
-            <option value="Chloe">Chloe</option>
-            <option value="Milo">Milo</option>
-            <option value="Dean">Dean</option>
-          </select>
-        </div>
-        <div class="control-group">
-          <label class="control-label">情感</label>
-          <input type="text" v-model="profileForm.emotion" class="text-input" placeholder="留空 = 跟随会话">
-        </div>
-        <div class="control-group">
-          <label class="control-label">语速（0.5~2，空 = 不覆盖）</label>
-          <input type="number" step="0.05" min="0.5" max="2" v-model="profileForm.speed" class="text-input" placeholder="不覆盖">
-        </div>
-        <div class="control-group">
-          <label class="control-label">音高（-12~12，空 = 不覆盖）</label>
-          <input type="number" step="1" min="-12" max="12" v-model="profileForm.pitch" class="text-input" placeholder="不覆盖">
-        </div>
-        <div class="control-group">
-          <label class="control-label">输出模式</label>
-          <select v-model="profileForm.tts_mode" class="select-input">
-            <option value="">不绑定（跟随会话）</option>
-            <option value="default">默认（预置音色）</option>
-            <option value="design">设计</option>
-            <option value="clone">克隆</option>
-          </select>
-        </div>
-        <div class="control-group full-width">
-          <label class="control-label">风格指令（style_hint，预置 / 克隆音色用）</label>
-          <textarea v-model="profileForm.style_hint" rows="3" class="text-input" placeholder="如：温柔治愈的年轻女声，语速偏慢，像深夜电台主播在耳边低语"></textarea>
-        </div>
-        <div class="control-group full-width">
-          <label class="control-label">音色描述（design_description，设计音色用）</label>
-          <textarea v-model="profileForm.design_description" rows="3" class="text-input" placeholder="如：一位年迈的老先生，说带北方口音的普通话，语速缓慢而沉稳"></textarea>
-        </div>
-        <div class="control-group full-width">
-          <label class="control-label">试听文本（preview_text，点「试听」直接播这段）</label>
-          <textarea v-model="profileForm.preview_text" rows="2" class="text-input" placeholder="50~80 字，能凸显这个音色特色的成品文字"></textarea>
-        </div>
-        <div class="control-group full-width">
-          <label class="control-label">克隆风格控制（clone_style_prompt，克隆音色用）</label>
-          <textarea v-model="profileForm.clone_style_prompt" rows="2" class="text-input" placeholder="留空 = 不覆盖"></textarea>
-        </div>
-        <div class="control-group full-width">
-          <label class="control-label">音频标签（clone_audio_tags，注入播报正文开头）</label>
-          <textarea v-model="profileForm.clone_audio_tags" rows="2" class="text-input" placeholder="如 (温柔) 或 [轻笑] [叹气]；留空 = 不覆盖"></textarea>
-        </div>
-        <div class="control-group full-width">
-          <label class="control-label">备注</label>
-          <input type="text" v-model="profileForm.notes" class="text-input" placeholder="给自己看的说明">
+
+      <div class="form-step">
+        <div class="step-num">1</div>
+        <div class="step-body">
+          <div class="step-head">基础信息</div>
+          <p class="step-hint">决定这个档案绑哪个音色、用哪种输出方式；留空就跟随会话设置。</p>
+          <div class="form-grid">
+            <div class="control-group">
+              <label class="control-label">档案名</label>
+              <input type="text" v-model="profileForm.name" class="text-input" placeholder="如：深夜电台">
+            </div>
+            <div class="control-group">
+              <label class="control-label">绑定音色 <em class="field-note">留空 = 跟随会话</em></label>
+              <select v-model="profileForm.voice" class="select-input">
+                <option value="">不绑定（跟随会话）</option>
+                <option v-for="v in registeredVoices" :key="v.id" :value="v.id">{{ v.name || v.id }}（{{ v.type === 'design' ? '设计' : '克隆' }}）</option>
+                <option value="mimo_default">mimo_default</option>
+                <option value="冰糖">冰糖</option>
+                <option value="茉莉">茉莉</option>
+                <option value="苏打">苏打</option>
+                <option value="白桦">白桦</option>
+                <option value="Mia">Mia</option>
+                <option value="Chloe">Chloe</option>
+                <option value="Milo">Milo</option>
+                <option value="Dean">Dean</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label class="control-label">输出模式 <em class="field-note">留空 = 跟随会话</em></label>
+              <select v-model="profileForm.tts_mode" class="select-input">
+                <option value="">不绑定（跟随会话）</option>
+                <option value="default">默认（预置音色）</option>
+                <option value="design">设计</option>
+                <option value="clone">克隆</option>
+              </select>
+            </div>
+            <div class="control-group full-width">
+              <label class="control-label">备注 <em class="field-note">只给自己看</em></label>
+              <input type="text" v-model="profileForm.notes" class="text-input" placeholder="这个档案适合什么场景">
+            </div>
+          </div>
         </div>
       </div>
-      <div class="voice-actions" style="margin-top:10px;">
+
+      <div class="form-step">
+        <div class="step-num">2</div>
+        <div class="step-body">
+          <div class="step-head">
+            朗读风格 <span class="chan-tag">决定「怎么念」</span>
+            <button class="btn-small step-toggle" @click="openFreeform">从一段描述填入</button>
+          </div>
+          <p class="step-hint">直接用自然语言写就行。三个字段按音色类型各自生效，填错类型不影响其他类型。</p>
+          <div v-if="freeformOpen" class="freeform-panel">
+            <textarea v-model="freeformText" rows="4" class="text-input" placeholder="粘贴一段描述或人格片段，例如：说话温柔、语速偏慢、句尾轻轻上扬，像深夜电台主播"></textarea>
+            <div class="freeform-actions">
+              <select v-model="freeformTarget" class="select-input">
+                <option value="style">按朗读风格解析（预置 / 克隆）</option>
+                <option value="design">按音色描述解析（设计）</option>
+              </select>
+              <button class="btn-primary btn-small" :disabled="freeformBusy" @click="applyFreeform">{{ freeformBusy ? '解析中…' : '解析并填入' }}</button>
+              <button class="btn-small" @click="freeformOpen = false">取消</button>
+            </div>
+            <p class="step-hint" style="margin:6px 0 0;">只往下面的字段里填，不会保存；参数与试听仍由你确认。</p>
+          </div>
+          <div class="control-group full-width">
+            <label class="control-label">风格指令 <em class="field-note">预置音色、克隆音色读取</em></label>
+            <textarea v-model="profileForm.style_hint" rows="3" class="text-input" placeholder="如：温柔治愈的年轻女声，语速偏慢，像深夜电台主播在耳边低语"></textarea>
+          </div>
+          <div class="control-group full-width">
+            <label class="control-label">音色描述 <em class="field-note">仅设计音色读取</em></label>
+            <textarea v-model="profileForm.design_description" rows="2" class="text-input" placeholder="设计音色专用：描述声音本身的年龄、性别、质感、口音"></textarea>
+          </div>
+          <div class="control-group full-width">
+            <label class="control-label">克隆风格 <em class="field-note">仅克隆音色读取，留空回退「风格指令」</em></label>
+            <textarea v-model="profileForm.clone_style_prompt" rows="2" class="text-input" placeholder="克隆音色专用的补充风格"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-step">
+        <div class="step-num">3</div>
+        <div class="step-body">
+          <div class="step-head">音频标签 <span class="chan-tag">决定「句子里插入什么」</span></div>
+          <p class="step-hint">会插到播报正文开头，比如 (温柔) 或 [轻笑] [叹气]。留空则不插入。</p>
+          <div class="control-group full-width">
+            <input type="text" v-model="profileForm.clone_audio_tags" class="text-input" placeholder="(温柔) [轻笑]">
+          </div>
+        </div>
+      </div>
+
+      <div class="form-step">
+        <div class="step-num">4</div>
+        <div class="step-body">
+          <div class="step-head">
+            参数微调 <span class="chan-tag">按需展开</span>
+            <button class="btn-small step-toggle" @click="profileAdvanced = !profileAdvanced">{{ profileAdvanced ? '收起' : '展开' }}</button>
+          </div>
+          <p class="step-hint" v-if="!profileAdvanced">
+            当前：情感 {{ profileForm.emotion || '跟随会话' }} · 语速 {{ profileForm.speed || '跟随会话' }} · 音高 {{ profileForm.pitch || '跟随会话' }}
+          </p>
+          <div class="form-grid" v-if="profileAdvanced">
+            <div class="control-group">
+              <label class="control-label">情感</label>
+              <input type="text" v-model="profileForm.emotion" class="text-input" placeholder="留空 = 跟随会话">
+            </div>
+            <div class="control-group">
+              <label class="control-label">语速 <em class="field-note">0.5~2</em></label>
+              <input type="number" step="0.05" min="0.5" max="2" v-model="profileForm.speed" class="text-input" placeholder="不覆盖">
+            </div>
+            <div class="control-group">
+              <label class="control-label">音高 <em class="field-note">-12~12</em></label>
+              <input type="number" step="1" min="-12" max="12" v-model="profileForm.pitch" class="text-input" placeholder="不覆盖">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-step">
+        <div class="step-num">5</div>
+        <div class="step-body">
+          <div class="step-head">试听 <span class="chan-tag">保存前先听一遍</span></div>
+          <div class="control-group full-width">
+            <label class="control-label">试听文本 <em class="field-note">留空 = 「你好，我是档案名，很高兴认识你。」</em></label>
+            <textarea v-model="profileForm.preview_text" rows="2" class="text-input" placeholder="留空就用默认自我介绍句"></textarea>
+          </div>
+          <div class="freeform-actions" style="margin-top:10px;">
+            <button class="btn-small" @click="previewProfileCard(profileForm)">▶ 试听当前草稿</button>
+            <span class="step-hint" style="margin:0;">用这个档案的音色 + 风格 + 标签合成一次，不写入任何配置</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="profile-editor-foot">
         <button class="btn-primary" @click="saveProfile"><span v-html="icon('save')"></span> 保存档案</button>
         <button class="btn-small" @click="editingProfileId = ''; resetProfileForm();">取消</button>
-        <button class="btn-small" @click="previewProfileCard(profileForm)">▶ 试听当前草稿</button>
+        <span class="step-hint" style="margin-left:auto;">保存的是上面这些字段；之后改档案，引用它的会话自动同步</span>
       </div>
     </div>
   </div>
