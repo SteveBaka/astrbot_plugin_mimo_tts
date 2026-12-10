@@ -202,6 +202,35 @@ def apply_voice_profile(uset: dict, profile: Optional[dict]) -> dict:
     return {**uset, **overrides}
 
 
+def profile_mode_allowed(profile: Optional[dict], mode: str) -> bool:
+    """档案在该模式下是否可用；未声明 ``modes`` 视为不限制。"""
+    modes = list((profile or {}).get("modes") or [])
+    target = str(mode or "").strip().lower()
+    if not modes or not target:
+        return True
+    return target in modes
+
+
+def voice_mode_allowed(profiles: list[dict], voice_id: str, mode: str) -> bool:
+    """音色在该模式下能否被列出/切换。
+
+    约束来自绑定到该音色的档案声明：没有绑定档案、或任一绑定档案声明
+    允许该模式，即通过——一个音色被多个档案复用时不会因为其中一个
+    声明保守就整体不可用。
+    """
+    vid = str(voice_id or "").strip()
+    if not vid:
+        return True
+    bound = [
+        p
+        for p in (profiles or [])
+        if isinstance(p, dict) and str(p.get("voice", "") or "").strip() == vid
+    ]
+    if not bound:
+        return True
+    return any(profile_mode_allowed(p, mode) for p in bound)
+
+
 def count_profile_usage(user_settings: dict) -> dict[str, int]:
     """统计每个档案被多少会话引用（会话设置里的 ``profile_id``）。
 

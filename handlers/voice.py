@@ -11,6 +11,7 @@ from ..core.constants import (
     MIMO_VOICE_LIST,
 )
 from ..core.style_lib import match_style_entry_by_name
+from ..core.voice_profile import voice_mode_allowed
 
 
 async def handle_voice(plugin, event: AstrMessageEvent):
@@ -80,6 +81,9 @@ async def handle_voiceclone(plugin, event: AstrMessageEvent):
                 v
                 for v in plugin._voice_manager.list_voices()
                 if v.get("model") == "voiceclone"
+                and voice_mode_allowed(
+                    plugin.config.voice_profiles, v.get("voice_id"), "clone"
+                )
             ]
             lines = [
                 "用法:",
@@ -209,6 +213,9 @@ async def handle_voicegen(plugin, event: AstrMessageEvent):
             v
             for v in plugin._voice_manager.list_voices()
             if v.get("model") == "voicedesign"
+            and voice_mode_allowed(
+                plugin.config.voice_profiles, v.get("voice_id"), "design"
+            )
         ]
         lines = [
             "用法:",

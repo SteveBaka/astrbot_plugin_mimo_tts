@@ -34,13 +34,13 @@ COMPILE_PROMPT_STYLE = (
     f'  "voice": "从 {_PRESET_VOICES} 中选最贴合的一个",\n'
     '  "emotion": "一个情绪词，如 温柔/开心/平静/深沉/活泼/悲伤/严肃/俏皮",\n'
     '  "speed": 0.9,\n'
-    '  "pitch": 0,\n'
-    '  "audio_tags": "最多 2 个 MiMO 音频标签，如 [轻笑] [叹气]，不需要就留空字符串"\n'
+    '  "pitch": 0\n'
     "}}\n\n"
     "规则：\n"
     "1. speed 取 0.5~2.0，pitch 取 -12~12\n"
     "2. style_hint 必须贴合人格，不要写与人格矛盾的特征\n"
-    "3. 只输出 JSON"
+    "3. 不要输出音频标签（如 [轻笑]、(温柔)），标签由插件播报链路决定\n"
+    "4. 只输出 JSON"
 )
 
 COMPILE_PROMPT_DESIGN = (
@@ -236,7 +236,6 @@ def _normalize_compile_payload(data: dict, target: str, persona_id: str) -> dict
         voice = str(data.get("voice", "") or "").strip()[:64]
         payload["voice"] = voice
         payload["emotion"] = str(data.get("emotion", "") or "").strip()[:20]
-        payload["clone_audio_tags"] = str(data.get("audio_tags", "") or "").strip()[:200]
     return payload
 
 

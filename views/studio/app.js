@@ -1055,6 +1055,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       const freeformText = ref('');
       const freeformTarget = ref('style');
       const freeformBusy = ref(false);
+      // 强制输出模式：勾上才写 tts_mode，否则跟随会话
+      const profileLockMode = ref(false);
 
       async function loadVoices() {
         loading.value = true;
@@ -1401,6 +1403,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           source_persona_id: '', notes: '', modes: []
         });
         profileCloneFile.value = null;
+        profileLockMode.value = false;
       }
 
       async function loadProfiles() {
@@ -1415,6 +1418,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         profileAdvanced.value = false;
         freeformOpen.value = false;
         profileCloneFile.value = null;
+        profileLockMode.value = !!p.tts_mode;
         Object.assign(profileForm, {
           id: p.id || '',
           name: p.name || '',
@@ -1461,7 +1465,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           pitch: pitch,
           clone_style_prompt: profileForm.clone_style_prompt.trim(),
           clone_audio_tags: profileForm.clone_audio_tags.trim(),
-          tts_mode: profileForm.tts_mode.trim(),
+          tts_mode: profileLockMode.value ? profileForm.tts_mode.trim() : '',
           source_persona_id: profileForm.source_persona_id.trim(),
           notes: profileForm.notes.trim(),
           modes: profileForm.modes.slice()
@@ -1525,7 +1529,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
               speed: p.speed && Number(p.speed) > 0 ? String(p.speed) : '',
               pitch: p.pitch === null || p.pitch === undefined ? '' : String(p.pitch),
               clone_style_prompt: p.clone_style_prompt || '',
-              clone_audio_tags: p.clone_audio_tags || '',
               source_persona_id: p.source_persona_id || personaPick.value,
               modes: compileTarget.value === 'design'
                 ? ['design']
@@ -1593,6 +1596,25 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         const idx = profileForm.modes.indexOf(mode);
         if (idx >= 0) profileForm.modes.splice(idx, 1);
         else profileForm.modes.push(mode);
+        // 取消勾选当前锁定的模式时，锁定值必须仍然落在可用模式里
+        if (profileLockMode.value) {
+          const opts = lockModeOptions.value;
+          if (opts.indexOf(profileForm.tts_mode) < 0) {
+            profileForm.tts_mode = opts[0] || '';
+            if (!opts.length) profileLockMode.value = false;
+          }
+        }
+      }
+
+      const lockModeOptions = computed(() =>
+        profileForm.modes.length ? profileForm.modes.slice() : ['default', 'clone', 'design']
+      );
+
+      function onProfileLockChange() {
+        if (!profileLockMode.value) return;
+        if (lockModeOptions.value.indexOf(profileForm.tts_mode) < 0) {
+          profileForm.tts_mode = lockModeOptions.value[0];
+        }
       }
 
       function modeLabel(mode) {
@@ -1673,7 +1695,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         fill('style_hint', profile.style_hint);
         fill('design_description', profile.design_description);
         fill('preview_text', profile.preview_text);
-        fill('clone_audio_tags', profile.clone_audio_tags);
         fill('name', profile.name);
         fill('voice', profile.voice);
         fill('emotion', profile.emotion);
@@ -1790,7 +1811,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         providers, providerPick, polishing, polishProfileText,
         profileBoundVoice, profileNeedsCloneAudio, toggleProfileMode,
         modeLabel, modeBadgeClass, profileCloneFile, profileCloneBusy,
-        onProfileCloneFileChange, uploadProfileCloneAudio
+        onProfileCloneFileChange, uploadProfileCloneAudio,
+        profileLockMode, lockModeOptions, onProfileLockChange
       };
     },
     template: `
@@ -2055,24 +2077,23 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
                 <option value="Dean">Dean</option>
               </select>
             </div>
-            <div class="control-group">
-              <label class="control-label">输出模式 <em class="field-note">留空 = 跟随会话</em></label>
-              <select v-model="profileForm.tts_mode" class="select-input">
-                <option value="">不绑定（跟随会话）</option>
-                <option value="default">默认（预置音色）</option>
-                <option value="design">设计</option>
-                <option value="clone">克隆</option>
-              </select>
-            </div>
             <div class="control-group full-width">
-              <label class="control-label">适用模式 <em class="field-note">可选，只作声明</em></label>
+              <label class="control-label">可用模式 <em class="field-note">不勾 = 不限制</em></label>
               <div class="mode-chips">
                 <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('default') >= 0 }" @click="toggleProfileMode('default')">默认（预置音色）</button>
                 <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('clone') >= 0 }" @click="toggleProfileMode('clone')">克隆</button>
                 <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('design') >= 0 }" @click="toggleProfileMode('design')">设计</button>
               </div>
+              <label class="lock-row">
+                <input type="checkbox" v-model="profileLockMode" @change="onProfileLockChange">
+                <span>强制使用指定输出模式</span>
+                <select v-if="profileLockMode" v-model="profileForm.tts_mode" class="select-input lock-select">
+                  <option v-for="m in lockModeOptions" :key="m" :value="m">{{ modeLabel(m) }}</option>
+                </select>
+              </label>
               <p class="step-hint" style="margin:6px 0 0;">
-                勾上只是说明这个档案在哪些模式下有内容可读；实际用哪种输出模式，仍由会话或单次请求决定。
+                可用模式声明这个档案在哪些模式下可用：绑定的音色在别处（如 /voiceclone 列表、会话页选档案）会被按此过滤。
+                不勾「强制」时，输出模式仍跟随会话；勾了则引用该档案的会话一律用选中的模式。
               </p>
             </div>
 
@@ -2523,6 +2544,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       // 风格档案（引用式）与当前人格展示
       const profiles = ref([]);
       const sessionPersona = ref({ persona_id: '', name: '' });
+      // 全局默认输出模式：会话未指定时用于档案过滤
+      const globalMode = ref('');
       // 三态开关原始值（null=跟随全局）：勾选框只表达 开/关，未改动时回写原始值
       let editOrig = {};
 
@@ -2954,10 +2977,45 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       const filteredEditVoices = computed(() => {
         if (editForm.tts_mode === 'default') return BUILTIN_VOICES;
         const type = editForm.tts_mode === 'design' ? 'design' : 'clone';
-        const custom = registeredVoices.value.filter(v => v.type === type);
+        const custom = registeredVoices.value.filter(
+          v => v.type === type && profileAllowsVoice(v.id, type)
+        );
         if (custom.length === 0) return [{ id: '', name: '— 无可用音色 —' }];
         return custom.map(v => ({ id: v.id, name: v.name || v.id }));
       });
+
+      // 档案声明决定音色可用性：无绑定档案或任一档案允许该模式即通过
+      function profileAllowsVoice(voiceId, mode) {
+        const bound = profiles.value.filter(
+          p => String(p.voice || '').trim() === String(voiceId || '').trim()
+        );
+        if (!bound.length) return true;
+        return bound.some(p => {
+          const modes = Array.isArray(p.modes) ? p.modes : [];
+          return modes.length === 0 || modes.indexOf(mode) >= 0;
+        });
+      }
+
+      const effectiveMode = computed(() => editForm.tts_mode || globalMode.value || 'default');
+
+      const visibleProfiles = computed(() => {
+        const mode = effectiveMode.value;
+        return profiles.value.filter(p => {
+          if (p.id === editForm.profile_id) return true;
+          const modes = Array.isArray(p.modes) ? p.modes : [];
+          return modes.length === 0 || modes.indexOf(mode) >= 0;
+        });
+      });
+
+      const hiddenProfileCount = computed(
+        () => profiles.value.length - visibleProfiles.value.length
+      );
+
+      function loadGlobalMode() {
+        apiGet('config').then(res => {
+          if (res && res.config) globalMode.value = res.config.tts_output_mode || '';
+        });
+      }
 
       watch(() => editForm.tts_mode, () => {
         const list = filteredEditVoices.value;
@@ -2971,7 +3029,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         if (res && res.all) registeredVoices.value = res.all;
       }
 
-      onMounted(() => { loadSessions(); loadRegisteredVoices(); loadDirectorAssets(); loadProfiles(); });
+      onMounted(() => { loadSessions(); loadRegisteredVoices(); loadDirectorAssets(); loadProfiles(); loadGlobalMode(); });
 
       return {
         sessions, loading, editingUid, editForm,
@@ -2981,7 +3039,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         BUILTIN_VOICES, filteredEditVoices, icon, directorInfo,
         directorMeta, dirForm, editDirector, directorSummaries,
         applySessionDirector, clearSessionDirector, refreshDirectorSection,
-        profiles, sessionPersona, loadProfiles, loadSessionPersona, profileName
+        profiles, sessionPersona, loadProfiles, loadSessionPersona, profileName,
+        visibleProfiles, hiddenProfileCount, effectiveMode
       };
     },
     template: `
@@ -3048,11 +3107,14 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       <div v-if="editingUid === uid" class="edit-form">
         <div class="form-grid">
           <div class="control-group">
-            <label class="control-label">风格档案</label>
+            <label class="control-label">风格档案 <em class="field-note">已按当前输出模式过滤</em></label>
             <select v-model="editForm.profile_id" class="select-input">
               <option value="">不绑定（用会话字段 / 全局）</option>
-              <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.name || p.id }}</option>
+              <option v-for="p in visibleProfiles" :key="p.id" :value="p.id">{{ p.name || p.id }}</option>
             </select>
+            <p class="step-hint" v-if="hiddenProfileCount" style="margin:4px 0 0;">
+              还有 {{ hiddenProfileCount }} 个档案未声明用于「{{ effectiveMode }}」模式，已隐藏
+            </p>
           </div>
           <div class="control-group">
             <label class="control-label">当前人格</label>
