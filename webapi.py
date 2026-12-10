@@ -675,6 +675,81 @@ async def api_compile_persona(plugin):
         raw_prompt=str(body.get("raw_prompt", "") or ""),
         target=str(body.get("target", "style")),
         uid=uid,
+        provider_id=str(body.get("provider_id", "") or ""),
+    )
+    if result.get("error"):
+        return jsonify(result), 400
+    return jsonify({"status": "ok", **result})
+
+
+async def api_list_providers(plugin):
+    """列出 AstrBot 里可用的对话模型，供 WebUI 自选生成/润色用的 LLM。"""
+    from quart import jsonify
+
+    pm = getattr(plugin.context, "provider_manager", None)
+    insts = []
+    if pm is not None:
+        for getter in ("get_insts", "inst_map"):
+            value = getattr(pm, getter, None)
+            if value is None:
+                continue
+            try:
+                value = value() if callable(value) else value.values()
+                insts = list(value or [])
+                break
+            except Exception:
+                continue
+
+    providers = []
+    for inst in insts:
+        try:
+            meta = inst.meta()
+        except Exception:
+            continue
+        ptype = getattr(meta, "provider_type", "")
+        ptype = str(getattr(ptype, "value", ptype) or "")
+        if ptype and ptype != "chat_completion":
+            continue
+        pid = str(getattr(meta, "id", "") or "")
+        if not pid:
+            continue
+        providers.append(
+            {
+                "id": pid,
+                "model": str(getattr(meta, "model", "") or ""),
+                "type": str(getattr(meta, "type", "") or ""),
+            }
+        )
+    providers.sort(key=lambda item: item["id"])
+    return jsonify(
+        {
+            "providers": providers,
+            "default": str(plugin.config.persona_llm_provider or "").strip(),
+        }
+    )
+
+
+async def api_polish_persona(plugin):
+    """润色档案里已写好的风格文本；只改写传入字段，不落库、不碰音频标签。"""
+    from quart import jsonify, request
+
+    from .core.persona_voice import polish_profile_text
+
+    if not plugin.config.persona_enabled:
+        return jsonify({"error": "人格助手未启用，请先在配置中打开"}), 400
+
+    body = await request.json or {}
+    texts = body.get("texts") or {}
+    if not isinstance(texts, dict):
+        return jsonify({"error": "texts 必须是对象"}), 400
+
+    uid = str(body.get("uid", "") or "webui")[:100]
+    result = await polish_profile_text(
+        plugin,
+        texts=texts,
+        persona_id=str(body.get("persona_id", "") or ""),
+        uid=uid,
+        provider_id=str(body.get("provider_id", "") or ""),
     )
     if result.get("error"):
         return jsonify(result), 400
@@ -1045,6 +1120,8 @@ def register_web_apis(context, plugin) -> None:
         ("voices/delete", api_delete_voice, ["POST"], "删除音色"),
         ("personas", api_list_personas, ["GET"], "AstrBot 人格列表"),
         ("personas/compile", api_compile_persona, ["POST"], "人格编译为风格档案草稿"),
+        ("personas/polish", api_polish_persona, ["POST"], "AI 优化档案风格文本"),
+        ("providers", api_list_providers, ["GET"], "可用对话模型列表"),
         ("sessions/persona", api_session_persona, ["GET"], "会话当前人格"),
         ("profiles", api_list_profiles, ["GET"], "风格档案列表"),
         ("profiles/save", api_save_profile, ["POST"], "保存风格档案"),

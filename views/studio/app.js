@@ -1035,13 +1035,20 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         id: '', name: '', style_hint: '', design_description: '', preview_text: '',
         voice: '', emotion: '', speed: '', pitch: '',
         clone_style_prompt: '', clone_audio_tags: '', tts_mode: '',
-        source_persona_id: '', notes: ''
+        source_persona_id: '', notes: '', modes: []
       });
       // 人格助手：点按钮 → 生成 → 改 → 保存
       const personas = ref([]);
       const personaPick = ref('');
       const compileTarget = ref('style');
       const compiling = ref(false);
+      // 可选模型：留空 = 跟随插件配置 / 会话当前模型
+      const providers = ref([]);
+      const providerPick = ref('');
+      const polishing = ref(false);
+      // 档案编辑器里的克隆参考音频替换
+      const profileCloneFile = ref(null);
+      const profileCloneBusy = ref(false);
       // 档案表单分区状态（v2.7.0 音色页重构）
       const profileAdvanced = ref(false);
       const freeformOpen = ref(false);
@@ -1391,8 +1398,9 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           id: '', name: '', style_hint: '', design_description: '', preview_text: '',
           voice: '', emotion: '', speed: '', pitch: '',
           clone_style_prompt: '', clone_audio_tags: '', tts_mode: '',
-          source_persona_id: '', notes: ''
+          source_persona_id: '', notes: '', modes: []
         });
+        profileCloneFile.value = null;
       }
 
       async function loadProfiles() {
@@ -1406,6 +1414,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         editingProfileId.value = p.id;
         profileAdvanced.value = false;
         freeformOpen.value = false;
+        profileCloneFile.value = null;
         Object.assign(profileForm, {
           id: p.id || '',
           name: p.name || '',
@@ -1420,7 +1429,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           clone_audio_tags: p.clone_audio_tags || '',
           tts_mode: p.tts_mode || '',
           source_persona_id: p.source_persona_id || '',
-          notes: p.notes || ''
+          notes: p.notes || '',
+          modes: Array.isArray(p.modes) ? p.modes.slice() : []
         });
       }
 
@@ -1453,7 +1463,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           clone_audio_tags: profileForm.clone_audio_tags.trim(),
           tts_mode: profileForm.tts_mode.trim(),
           source_persona_id: profileForm.source_persona_id.trim(),
-          notes: profileForm.notes.trim()
+          notes: profileForm.notes.trim(),
+          modes: profileForm.modes.slice()
         };
         const res = await apiPost('profiles/save', { profile: payload });
         if (res && res.error) {
@@ -1496,7 +1507,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         try {
           const res = await apiPost('personas/compile', {
             persona_id: personaPick.value,
-            target: compileTarget.value
+            target: compileTarget.value,
+            provider_id: providerPick.value
           });
           if (!res || res.error) {
             showError((res && res.error) || '编译失败');
@@ -1514,13 +1526,118 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
               pitch: p.pitch === null || p.pitch === undefined ? '' : String(p.pitch),
               clone_style_prompt: p.clone_style_prompt || '',
               clone_audio_tags: p.clone_audio_tags || '',
-              source_persona_id: p.source_persona_id || personaPick.value
+              source_persona_id: p.source_persona_id || personaPick.value,
+              modes: compileTarget.value === 'design'
+                ? ['design']
+                : ['default', 'clone']
             });
             editingProfileId.value = '__new__';
             showSuccess('已生成草稿，改完点「保存档案」');
           }
         } finally {
           compiling.value = false;
+        }
+      }
+
+      // ── AI 优化：只改写已填的风格文本，不新增音频标签、不落库 ──
+      async function loadProviders() {
+        const res = await apiGet('providers');
+        if (res) {
+          providers.value = res.providers || [];
+          providerPick.value = res.default || '';
+        }
+      }
+
+      async function polishProfileText() {
+        const texts = {};
+        ['style_hint', 'clone_style_prompt', 'design_description'].forEach((key) => {
+          const value = (profileForm[key] || '').trim();
+          if (value) texts[key] = value;
+        });
+        if (!Object.keys(texts).length) {
+          showError('先在下面填一段风格指令或音色描述，再点优化');
+          return;
+        }
+        if (polishing.value) return;
+        polishing.value = true;
+        try {
+          const res = await apiPost('personas/polish', {
+            texts: texts,
+            persona_id: personaPick.value,
+            provider_id: providerPick.value
+          });
+          if (!res || res.error) {
+            showError((res && res.error) || '优化失败，原文已保留');
+            return;
+          }
+          Object.keys(res.fields || {}).forEach((key) => {
+            const value = String(res.fields[key] || '').trim();
+            if (value) profileForm[key] = value;
+          });
+          if (!editingProfileId.value) editingProfileId.value = '__new__';
+          showSuccess('已优化，未保存；确认后点「保存档案」');
+        } finally {
+          polishing.value = false;
+        }
+      }
+
+      const profileBoundVoice = computed(() =>
+        registeredVoices.value.find(v => v.id === profileForm.voice) || null
+      );
+      const profileNeedsCloneAudio = computed(() =>
+        profileForm.modes.indexOf('clone') >= 0
+        || (profileBoundVoice.value && profileBoundVoice.value.type === 'clone')
+      );
+
+      function toggleProfileMode(mode) {
+        const idx = profileForm.modes.indexOf(mode);
+        if (idx >= 0) profileForm.modes.splice(idx, 1);
+        else profileForm.modes.push(mode);
+      }
+
+      function modeLabel(mode) {
+        return ({ default: '默认', clone: '克隆', design: '设计' })[mode] || mode;
+      }
+
+      function modeBadgeClass(mode) {
+        return ({ default: 'default', clone: 'clone', design: 'design' })[mode] || 'default';
+      }
+
+      function onProfileCloneFileChange(e) {
+        profileCloneFile.value = (e.target.files && e.target.files[0]) || null;
+      }
+
+      async function uploadProfileCloneAudio() {
+        const voice = (profileForm.voice || '').trim();
+        if (!voice) {
+          showError('先绑定一个克隆音色，再替换参考音频');
+          return;
+        }
+        const file = profileCloneFile.value;
+        if (!file) {
+          showError('先选择一个 mp3 / wav 文件');
+          return;
+        }
+        if (profileCloneBusy.value) return;
+        profileCloneBusy.value = true;
+        try {
+          const b64 = await fileToBase64(file);
+          const res = await apiPost('voices/clone-audio', {
+            voice_id: voice,
+            file_b64: b64,
+            filename: file.name || 'audio.wav'
+          });
+          if (!res || res.error) {
+            showError((res && res.error) || '参考音频上传失败');
+          } else {
+            showSuccess('参考音频已更新: ' + (res.audio_filename || file.name));
+            profileCloneFile.value = null;
+            loadVoices();
+          }
+        } catch (e) {
+          showError('音频文件读取失败：' + (e.message || e));
+        } finally {
+          profileCloneBusy.value = false;
         }
       }
 
@@ -1646,6 +1763,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         loadDesignPool();
         loadProfiles();
         loadPersonas();
+        loadProviders();
       });
 
       return {
@@ -1668,7 +1786,11 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         profileAdvanced, freeformOpen, freeformText, freeformTarget,
         freeformBusy, openFreeform, applyFreeform,
         // 人格助手
-        personas, personaPick, compileTarget, compiling, compileFromPersona
+        personas, personaPick, compileTarget, compiling, compileFromPersona,
+        providers, providerPick, polishing, polishProfileText,
+        profileBoundVoice, profileNeedsCloneAudio, toggleProfileMode,
+        modeLabel, modeBadgeClass, profileCloneFile, profileCloneBusy,
+        onProfileCloneFileChange, uploadProfileCloneAudio
       };
     },
     template: `
@@ -1843,10 +1965,23 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
             <option value="design">音色描述 + 试听文本（设计音色）</option>
           </select>
         </div>
+        <div class="control-group">
+          <label class="control-label">模型 <em class="field-note">留空 = 跟随插件配置</em></label>
+          <select v-model="providerPick" class="select-input">
+            <option value="">跟随配置 / 会话当前模型</option>
+            <option v-for="p in providers" :key="p.id" :value="p.id">{{ p.id }}</option>
+          </select>
+        </div>
       </div>
-      <button class="btn-primary" @click="compileFromPersona" :disabled="compiling" style="margin-top:8px;">
-        {{ compiling ? '生成中…' : '从人格生成草稿' }}
-      </button>
+      <div class="freeform-actions" style="margin-top:8px;">
+        <button class="btn-primary" @click="compileFromPersona" :disabled="compiling">
+          {{ compiling ? '生成中…' : '从人格生成草稿' }}
+        </button>
+        <button class="btn-small" @click="polishProfileText" :disabled="polishing">
+          {{ polishing ? '优化中…' : '使用 AI 优化' }}
+        </button>
+        <span class="step-hint" style="margin:0;">优化只改写下面已填的风格文本，不新增音频标签，不保存</span>
+      </div>
       <div v-if="personas.length === 0" class="empty-hint" style="margin-top:8px;">
         未读到人格：AstrBot 里还没创建人格，或当前插件无权访问
       </div>
@@ -1859,7 +1994,10 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       <div v-for="p in profiles" :key="p.id" class="voice-card">
         <div class="voice-info">
           <span class="voice-name">{{ p.name || p.id }}</span>
-          <span class="badge design" v-if="p.design_description && !p.style_hint">音色描述</span>
+          <template v-if="p.modes && p.modes.length">
+            <span class="badge" v-for="m in p.modes" :key="m" :class="modeBadgeClass(m)">{{ modeLabel(m) }}</span>
+          </template>
+          <span class="badge design" v-else-if="p.design_description && !p.style_hint">音色描述</span>
           <span class="badge clone" v-else-if="p.style_hint && !p.design_description">朗读风格</span>
           <span class="badge default" v-else>混合</span>
           <span class="voice-id">{{ p.id }}</span>
@@ -1926,6 +2064,36 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
                 <option value="clone">克隆</option>
               </select>
             </div>
+            <div class="control-group full-width">
+              <label class="control-label">适用模式 <em class="field-note">可选，只作声明</em></label>
+              <div class="mode-chips">
+                <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('default') >= 0 }" @click="toggleProfileMode('default')">默认（预置音色）</button>
+                <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('clone') >= 0 }" @click="toggleProfileMode('clone')">克隆</button>
+                <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('design') >= 0 }" @click="toggleProfileMode('design')">设计</button>
+              </div>
+              <p class="step-hint" style="margin:6px 0 0;">
+                勾上只是说明这个档案在哪些模式下有内容可读；实际用哪种输出模式，仍由会话或单次请求决定。
+              </p>
+            </div>
+
+            <div class="control-group full-width" v-if="profileNeedsCloneAudio">
+              <label class="control-label">克隆参考音频 <em class="field-note">替换后该音色所有引用立即生效</em></label>
+              <template v-if="profileBoundVoice && profileBoundVoice.type === 'clone'">
+                <p class="step-hint" style="margin:0 0 6px;">
+                  当前：{{ profileBoundVoice.audio_filename || '（无参考音频）' }}
+                </p>
+                <div class="freeform-actions">
+                  <input type="file" accept=".mp3,.wav" @change="onProfileCloneFileChange">
+                  <button class="btn-small" :disabled="profileCloneBusy" @click="uploadProfileCloneAudio">
+                    {{ profileCloneBusy ? '上传中…' : '上传替换' }}
+                  </button>
+                </div>
+              </template>
+              <p class="step-hint" v-else style="margin:0;">
+                先在「绑定音色」里选一个克隆音色，才能在这里替换参考音频。
+              </p>
+            </div>
+
             <div class="control-group full-width">
               <label class="control-label">备注 <em class="field-note">只给自己看</em></label>
               <input type="text" v-model="profileForm.notes" class="text-input" placeholder="这个档案适合什么场景">

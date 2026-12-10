@@ -940,6 +940,28 @@ select.select-input { cursor: pointer; appearance: auto; }
   padding-top: 14px;
   border-top: 1px solid var(--border);
 }
+.mode-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mode-chip {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.mode-chip:hover { border-color: var(--accent); color: var(--text); }
+.mode-chip.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 500;
+}
 .pool-json-panel {
   margin-bottom: 14px;
   padding: 12px;

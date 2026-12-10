@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Optional
 
 # 档案覆盖的声音表现字段；未列出的会话字段不受档案影响。
@@ -35,6 +36,28 @@ VOICE_PROFILE_FIELDS: tuple[str, ...] = (
 # 空值语义：这些值视为「不覆盖」，留给会话/全局决定。
 _SPEED_UNSET = 0
 _PITCH_UNSET = None
+
+# 能力声明：这个档案在哪些输出模式下有内容可读，仅作提示与校验，
+# 不进 VOICE_PROFILE_FIELDS——输出模式仍由会话/单次请求决定。
+_PROFILE_MODES: tuple[str, ...] = ("default", "clone", "design")
+_MODE_ALIASES = {"默认": "default", "克隆": "clone", "设计": "design"}
+
+
+def _normalize_modes(raw: Any) -> list[str]:
+    """归一化 ``modes`` 声明：支持列表或逗号分隔字符串，未知值丢弃。"""
+    if isinstance(raw, str):
+        items: list[Any] = re.split(r"[,\s/|，、]+", raw)
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        items = []
+    out: list[str] = []
+    for item in items:
+        mode = str(item or "").strip().lower()
+        mode = _MODE_ALIASES.get(mode, mode)
+        if mode in _PROFILE_MODES and mode not in out:
+            out.append(mode)
+    return out
 
 
 def _loads_lenient(text: str) -> Any:
@@ -104,6 +127,7 @@ def normalize_voice_profile(entry: Any) -> Optional[dict]:
         "tts_mode": str(entry.get("tts_mode", "") or "").strip()[:16],
         "source_persona_id": str(entry.get("source_persona_id", "") or "").strip()[:64],
         "notes": str(entry.get("notes", "") or "").strip()[:500],
+        "modes": _normalize_modes(entry.get("modes")),
     }
 
 

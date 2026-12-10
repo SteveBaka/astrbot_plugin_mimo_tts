@@ -66,6 +66,27 @@ COMPILE_PROMPT_DESIGN = (
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
+# 润色只认这三个字段：音频标签由播报链路自己决定，不在录入侧定制。
+POLISH_FIELD_LABELS: dict[str, str] = {
+    "style_hint": "朗读风格（预置音色与克隆音色都会读）",
+    "clone_style_prompt": "克隆补充风格（仅克隆音色读取）",
+    "design_description": "音色描述（仅设计音色读取）",
+}
+
+POLISH_PROMPT = (
+    "你是资深配音导演，负责把下面这段配音风格描述改得更适合 TTS 表演。\n"
+    "{persona_block}"
+    "待优化字段：\n{fields}\n"
+    "要求：\n"
+    "1. 保持原意，不要新增与原意冲突的特征\n"
+    "2. 写得更具体、有画面感：能听出语速、气口、尾音和情绪变化\n"
+    "3. 长度控制在原文上下 20% 以内，单字段不超过 120 字\n"
+    "4. 不要写参数（如「语速=1.0」），不要写混响、回声、EQ 这类后期词\n"
+    "5. 不要添加任何音频标签，如 [轻笑]、(温柔)——标签由别处决定\n"
+    "6. 只输出 JSON 对象，键名与输入一致，不要解释、不要 Markdown 围栏"
+)
+
+
 
 def _extract_json(text: str) -> Optional[dict]:
     """从 LLM 输出里抠出 JSON 对象；容忍围栏与前后说明文字。"""
@@ -219,6 +240,29 @@ def _normalize_compile_payload(data: dict, target: str, persona_id: str) -> dict
     return payload
 
 
+async def resolve_llm_provider_id(plugin, uid: str, override: str = "") -> str:
+    """解析要用哪个 LLM：请求显式指定 > 插件配置 > 会话当前 provider。"""
+    provider_id = str(override or "").strip()
+    if provider_id:
+        return provider_id
+    provider_id = str(plugin.config.persona_llm_provider or "").strip()
+    if provider_id:
+        return provider_id
+    try:
+        return str(await plugin.context.get_current_chat_provider_id(uid) or "")
+    except Exception:
+        return ""
+
+
+async def _generate_text(plugin, provider_id: str, prompt: str) -> str:
+    """单轮裸调用：不传 system_prompt / contexts，避免继承会话上下文。"""
+    resp = await plugin.context.llm_generate(
+        chat_provider_id=provider_id,
+        prompt=prompt,
+    )
+    return (resp.completion_text or "").strip()
+
+
 async def compile_voice_profile(
     plugin,
     *,
@@ -226,11 +270,13 @@ async def compile_voice_profile(
     raw_prompt: str = "",
     target: str = "style",
     uid: str = "",
+    provider_id: str = "",
 ) -> dict:
     """调一次 LLM，把人格 prompt 编译成声音风格档案草稿。
 
     返回 {"profile": {...}} 或 {"error": "..."}。target 决定走 style 还是
     design 通道；两者对应 MiMo 的两条 user 消息用途（见模块 docstring）。
+    ``provider_id`` 非空时覆盖配置里的默认模型，供 WebUI 自选。
     """
     target = "design" if str(target).strip().lower() == "design" else "style"
     persona_text = str(raw_prompt or "").strip()
@@ -243,12 +289,7 @@ async def compile_voice_profile(
     if not persona_text:
         return {"error": "缺少人格内容：请选择人格或填写提示词"}
 
-    provider_id = str(plugin.config.persona_llm_provider or "").strip()
-    if not provider_id:
-        try:
-            provider_id = await plugin.context.get_current_chat_provider_id(uid)
-        except Exception:
-            provider_id = ""
+    provider_id = await resolve_llm_provider_id(plugin, uid, provider_id)
     if not provider_id:
         return {"error": "未找到可用的 LLM Provider，请在配置中指定"}
 
@@ -257,11 +298,7 @@ async def compile_voice_profile(
     timeout = max(0.0, float(plugin.config.persona_compile_timeout or 0))
 
     async def _call() -> str:
-        resp = await plugin.context.llm_generate(
-            chat_provider_id=provider_id,
-            prompt=prompt,
-        )
-        return (resp.completion_text or "").strip()
+        return await _generate_text(plugin, provider_id, prompt)
 
     try:
         if timeout > 0:
@@ -284,3 +321,74 @@ async def compile_voice_profile(
     ):
         return {"error": "模型未生成风格内容，请重试"}
     return {"profile": profile}
+
+
+async def polish_profile_text(
+    plugin,
+    *,
+    texts: dict,
+    persona_id: str = "",
+    uid: str = "",
+    provider_id: str = "",
+) -> dict:
+    """润色用户已经写好的风格文本，返回同键的新文本（不落库）。
+
+    与 compile 的区别：compile 是从人格生成整张表，这里只改写手里这段字，
+    所以人格是可选参考；音频标签一律不碰。
+    """
+    fields: dict[str, str] = {}
+    for key, value in (texts or {}).items():
+        if key not in POLISH_FIELD_LABELS:
+            continue
+        text = str(value or "").strip()
+        if text:
+            fields[key] = text[:800]
+    if not fields:
+        return {"error": "先填一段风格文本再优化"}
+
+    persona_text = ""
+    if str(persona_id or "").strip():
+        persona_text = await get_persona_system_prompt(plugin, str(persona_id).strip())
+    persona_block = f"人格参考（用于对齐语气，不要照抄）：\n{persona_text[:2000]}\n\n" if persona_text else ""
+
+    blocks = [
+        f"### {POLISH_FIELD_LABELS[key]}\n键名: {key}\n原文: {text}"
+        for key, text in fields.items()
+    ]
+    prompt = POLISH_PROMPT.replace("{persona_block}", persona_block).replace(
+        "{fields}", "\n\n".join(blocks)
+    )
+
+    provider_id = await resolve_llm_provider_id(plugin, uid, provider_id)
+    if not provider_id:
+        return {"error": "未找到可用的 LLM Provider，请在配置中指定"}
+
+    timeout = max(0.0, float(plugin.config.persona_compile_timeout or 0))
+
+    async def _call() -> str:
+        return await _generate_text(plugin, provider_id, prompt)
+
+    try:
+        if timeout > 0:
+            raw = await asyncio.wait_for(_call(), timeout=timeout)
+        else:
+            raw = await _call()
+    except asyncio.TimeoutError:
+        return {"error": f"优化超时（{timeout}s），请重试或换用更快的模型"}
+    except Exception as e:
+        return {"error": f"LLM 调用失败: {e}"}
+
+    data = _extract_json(raw)
+    if not data:
+        logger.warning("MiMO TTS: polish produced non-JSON output: %.200s", raw)
+        return {"error": "模型未返回有效 JSON，请重试"}
+
+    polished: dict[str, str] = {}
+    for key in fields:
+        value = str(data.get(key, "") or "").strip()[:800]
+        if value:
+            polished[key] = value
+    if not polished:
+        return {"error": "模型没有返回可用文本，已保留原文"}
+    return {"fields": polished}
+
