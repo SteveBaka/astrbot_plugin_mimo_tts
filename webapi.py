@@ -232,7 +232,7 @@ async def api_clone_file(plugin):
 
 
 async def api_clone_audio(plugin):
-    """更新已注册克隆音色的参考音频（支持上传新文件或指定允许目录内的本地路径）。"""
+    """设置克隆音色参考音频：音色不存在时一并创建（上传或指定允许目录内的本地路径）。"""
     from quart import jsonify, request
 
     body = await request.json or {}
@@ -242,10 +242,10 @@ async def api_clone_audio(plugin):
     if not voice_id:
         return jsonify({"error": "缺少 voice_id"}), 400
     info = plugin._voice_manager.get_voice(voice_id)
-    if not info or str(info.get("model", "")).lower() != "voiceclone":
-        return jsonify({"error": f"未找到克隆音色: {voice_id}"}), 404
+    if info and str(info.get("model", "")).lower() != "voiceclone":
+        return jsonify({"error": f"{voice_id} 已存在且不是克隆音色，请换一个 ID"}), 400
 
-    existing_name = str(info.get("name", voice_id) or voice_id)
+    existing_name = str((info or {}).get("name", voice_id) or voice_id)
     file_b64 = str(body.get("file_b64", "") or "").strip()
     raw_audio_path = str(body.get("audio_path", "") or "").strip()
 
@@ -296,10 +296,48 @@ async def api_clone_audio(plugin):
         {
             "status": "ok",
             "voice_id": voice_id,
+            "created": info is None,
             "audio_path": final_path,
             "audio_filename": Path(final_path).name,
         }
     )
+
+
+async def api_clone_audio_files(plugin):
+    """列出允许目录内的克隆参考音频文件，标注是否已被某个音色占用。"""
+    from quart import jsonify
+
+    roots = [plugin._data_dir / "clone", Path(__file__).resolve().parent / "clone"]
+
+    used: dict[str, str] = {}
+    for v in plugin._voice_manager.list_voices():
+        if str(v.get("model", "")).lower() != "voiceclone":
+            continue
+        path = plugin._voice_manager.get_clone_audio_path(v.get("voice_id", ""))
+        if path:
+            used[str(Path(path).resolve())] = str(v.get("voice_id", ""))
+
+    files = []
+    seen: set[str] = set()
+    for root in roots:
+        if not root.exists() or not root.is_dir():
+            continue
+        for item in sorted(root.iterdir()):
+            if not item.is_file() or item.suffix.lower() not in (".mp3", ".wav"):
+                continue
+            resolved = item.resolve()
+            key = str(resolved)
+            if key in seen:
+                continue
+            seen.add(key)
+            files.append(
+                {
+                    "filename": item.name,
+                    "path": key,
+                    "used_by": used.get(key, ""),
+                }
+            )
+    return jsonify({"files": files})
 
 
 async def api_design_voice(plugin):
@@ -652,8 +690,7 @@ async def api_list_personas(plugin):
 async def api_compile_persona(plugin):
     """按钮触发：把人格 prompt 编译成声音风格档案草稿（不落库）。
 
-    target=style → style_hint 通道（预置/克隆音色）；
-    target=design → design_description + preview_text 通道（voicedesign）。
+    一次同时产出朗读风格与音色描述两条通道的字段，前端按需取用。
     """
     from quart import jsonify, request
 
@@ -666,14 +703,12 @@ async def api_compile_persona(plugin):
     uid = str(body.get("uid", "") or "webui")[:100]
     plugin.plog.info(
         "PersonaCompile",
-        f"编译请求 uid={uid} persona={body.get('persona_id') or '-'} "
-        f"target={body.get('target', 'style')}",
+        f"编译请求 uid={uid} persona={body.get('persona_id') or '-'}",
     )
     result = await compile_voice_profile(
         plugin,
         persona_id=str(body.get("persona_id", "") or ""),
         raw_prompt=str(body.get("raw_prompt", "") or ""),
-        target=str(body.get("target", "style")),
         uid=uid,
         provider_id=str(body.get("provider_id", "") or ""),
     )
@@ -1101,7 +1136,8 @@ def register_web_apis(context, plugin) -> None:
         ("voices", api_list_voices, ["GET"], "获取音色列表"),
         ("voices/clone-init", api_clone_init, ["POST"], "初始化克隆"),
         ("voices/clone-file", api_clone_file, ["POST"], "上传克隆音频"),
-        ("voices/clone-audio", api_clone_audio, ["POST"], "更新克隆音色参考音频"),
+        ("voices/clone-audio", api_clone_audio, ["POST"], "设置克隆音色参考音频（不存在则创建）"),
+        ("voices/clone-audio-files", api_clone_audio_files, ["GET"], "可选克隆参考音频文件列表"),
         ("voices/design", api_design_voice, ["POST"], "注册设计音色"),
         ("voices/clone-style", api_clone_style, ["POST"], "保存克隆音色风格"),
         (

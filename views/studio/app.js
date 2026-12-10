@@ -1040,20 +1040,21 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       // 人格助手：点按钮 → 生成 → 改 → 保存
       const personas = ref([]);
       const personaPick = ref('');
-      const compileTarget = ref('style');
       const compiling = ref(false);
       // 可选模型：留空 = 跟随插件配置 / 会话当前模型
       const providers = ref([]);
       const providerPick = ref('');
       const polishing = ref(false);
-      // 档案编辑器里的克隆参考音频替换
+      // 档案编辑器里的克隆参考音频：替换 / 选已有文件 / 直接创建新音色
       const profileCloneFile = ref(null);
       const profileCloneBusy = ref(false);
+      const profileNewCloneId = ref('');
+      const profilePickPath = ref('');
+      const profileAudioFiles = ref([]);
       // 档案表单分区状态（v2.7.0 音色页重构）
       const profileAdvanced = ref(false);
       const freeformOpen = ref(false);
       const freeformText = ref('');
-      const freeformTarget = ref('style');
       const freeformBusy = ref(false);
       // 强制输出模式：勾上才写 tts_mode，否则跟随会话
       const profileLockMode = ref(false);
@@ -1404,6 +1405,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         });
         profileCloneFile.value = null;
         profileLockMode.value = false;
+        profileNewCloneId.value = '';
+        profilePickPath.value = '';
       }
 
       async function loadProfiles() {
@@ -1419,6 +1422,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         freeformOpen.value = false;
         profileCloneFile.value = null;
         profileLockMode.value = !!p.tts_mode;
+        profileNewCloneId.value = '';
+        profilePickPath.value = '';
         Object.assign(profileForm, {
           id: p.id || '',
           name: p.name || '',
@@ -1511,7 +1516,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         try {
           const res = await apiPost('personas/compile', {
             persona_id: personaPick.value,
-            target: compileTarget.value,
             provider_id: providerPick.value
           });
           if (!res || res.error) {
@@ -1519,6 +1523,9 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           } else if (res.profile) {
             const p = res.profile;
             resetProfileForm();
+            const modes = [];
+            if ((p.style_hint || '').trim()) modes.push('default', 'clone');
+            if ((p.design_description || '').trim()) modes.push('design');
             Object.assign(profileForm, {
               name: p.name || '',
               style_hint: p.style_hint || '',
@@ -1530,9 +1537,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
               pitch: p.pitch === null || p.pitch === undefined ? '' : String(p.pitch),
               clone_style_prompt: p.clone_style_prompt || '',
               source_persona_id: p.source_persona_id || personaPick.value,
-              modes: compileTarget.value === 'design'
-                ? ['design']
-                : ['default', 'clone']
+              modes: modes
             });
             editingProfileId.value = '__new__';
             showSuccess('已生成草稿，改完点「保存档案」');
@@ -1591,6 +1596,11 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         profileForm.modes.indexOf('clone') >= 0
         || (profileBoundVoice.value && profileBoundVoice.value.type === 'clone')
       );
+      const boundCloneVoice = computed(() =>
+        profileBoundVoice.value && profileBoundVoice.value.type === 'clone'
+          ? profileBoundVoice.value
+          : null
+      );
 
       function toggleProfileMode(mode) {
         const idx = profileForm.modes.indexOf(mode);
@@ -1629,35 +1639,78 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         profileCloneFile.value = (e.target.files && e.target.files[0]) || null;
       }
 
-      async function uploadProfileCloneAudio() {
-        const voice = (profileForm.voice || '').trim();
-        if (!voice) {
-          showError('先绑定一个克隆音色，再替换参考音频');
+      function targetCloneId() {
+        if (boundCloneVoice.value) return boundCloneVoice.value.id;
+        return (profileNewCloneId.value || profileForm.name || '')
+          .trim()
+          .replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]/g, '')
+          .slice(0, 32);
+      }
+
+      async function loadAudioFiles() {
+        const res = await apiGet('voices/clone-audio-files');
+        if (res) profileAudioFiles.value = res.files || [];
+      }
+
+      async function submitCloneAudio(body) {
+        const res = await apiPost('voices/clone-audio', body);
+        if (!res || res.error) {
+          showError((res && res.error) || '参考音频设置失败');
           return;
         }
+        showSuccess(
+          (res.created ? '已创建克隆音色: ' : '参考音频已更新: ')
+          + (res.audio_filename || res.voice_id || '')
+        );
+        if (res.created) {
+          profileForm.voice = res.voice_id;
+          if (profileForm.modes.indexOf('clone') < 0) toggleProfileMode('clone');
+          profileNewCloneId.value = '';
+        }
+        profileCloneFile.value = null;
+        profilePickPath.value = '';
+        loadVoices();
+        loadAudioFiles();
+      }
+
+      async function uploadProfileCloneAudio() {
         const file = profileCloneFile.value;
         if (!file) {
           showError('先选择一个 mp3 / wav 文件');
+          return;
+        }
+        const voiceId = targetCloneId();
+        if (!voiceId) {
+          showError('先填一个音色 ID');
           return;
         }
         if (profileCloneBusy.value) return;
         profileCloneBusy.value = true;
         try {
           const b64 = await fileToBase64(file);
-          const res = await apiPost('voices/clone-audio', {
-            voice_id: voice,
+          await submitCloneAudio({
+            voice_id: voiceId,
             file_b64: b64,
             filename: file.name || 'audio.wav'
           });
-          if (!res || res.error) {
-            showError((res && res.error) || '参考音频上传失败');
-          } else {
-            showSuccess('参考音频已更新: ' + (res.audio_filename || file.name));
-            profileCloneFile.value = null;
-            loadVoices();
-          }
         } catch (e) {
           showError('音频文件读取失败：' + (e.message || e));
+        } finally {
+          profileCloneBusy.value = false;
+        }
+      }
+
+      async function bindProfileCloneFile() {
+        const path = (profilePickPath.value || '').trim();
+        const voiceId = targetCloneId();
+        if (!path || !voiceId) {
+          showError(!voiceId ? '先填一个音色 ID' : '先选择一个文件');
+          return;
+        }
+        if (profileCloneBusy.value) return;
+        profileCloneBusy.value = true;
+        try {
+          await submitCloneAudio({ voice_id: voiceId, audio_path: path });
         } finally {
           profileCloneBusy.value = false;
         }
@@ -1678,8 +1731,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         if (freeformBusy.value) return;
         freeformBusy.value = true;
         const res = await apiPost('personas/compile', {
-          raw_prompt: text,
-          target: freeformTarget.value
+          raw_prompt: text
         });
         freeformBusy.value = false;
         if (!res || res.error) {
@@ -1785,6 +1837,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         loadProfiles();
         loadPersonas();
         loadProviders();
+        loadAudioFiles();
       });
 
       return {
@@ -1804,15 +1857,17 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         profiles, profileLoading, editingProfileId, profileDeleteId,
         profileForm, newProfile, startEditProfile, saveProfile,
         deleteProfile, resetProfileForm, loadProfiles, previewProfileCard,
-        profileAdvanced, freeformOpen, freeformText, freeformTarget,
+        profileAdvanced, freeformOpen, freeformText,
         freeformBusy, openFreeform, applyFreeform,
         // 人格助手
-        personas, personaPick, compileTarget, compiling, compileFromPersona,
+        personas, personaPick, compiling, compileFromPersona,
         providers, providerPick, polishing, polishProfileText,
         profileBoundVoice, profileNeedsCloneAudio, toggleProfileMode,
         modeLabel, modeBadgeClass, profileCloneFile, profileCloneBusy,
         onProfileCloneFileChange, uploadProfileCloneAudio,
-        profileLockMode, lockModeOptions, onProfileLockChange
+        profileLockMode, lockModeOptions, onProfileLockChange,
+        boundCloneVoice, profileNewCloneId, profilePickPath,
+        profileAudioFiles, bindProfileCloneFile
       };
     },
     template: `
@@ -1981,13 +2036,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           </select>
         </div>
         <div class="control-group">
-          <label class="control-label">生成类型</label>
-          <select v-model="compileTarget" class="select-input">
-            <option value="style">风格指令（预置 / 克隆音色）</option>
-            <option value="design">音色描述 + 试听文本（设计音色）</option>
-          </select>
-        </div>
-        <div class="control-group">
           <label class="control-label">模型 <em class="field-note">留空 = 跟随插件配置</em></label>
           <select v-model="providerPick" class="select-input">
             <option value="">跟随配置 / 会话当前模型</option>
@@ -2098,21 +2146,34 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
             </div>
 
             <div class="control-group full-width" v-if="profileNeedsCloneAudio">
-              <label class="control-label">克隆参考音频 <em class="field-note">替换后该音色所有引用立即生效</em></label>
-              <template v-if="profileBoundVoice && profileBoundVoice.type === 'clone'">
-                <p class="step-hint" style="margin:0 0 6px;">
-                  当前：{{ profileBoundVoice.audio_filename || '（无参考音频）' }}
-                </p>
-                <div class="freeform-actions">
-                  <input type="file" accept=".mp3,.wav" @change="onProfileCloneFileChange">
-                  <button class="btn-small" :disabled="profileCloneBusy" @click="uploadProfileCloneAudio">
-                    {{ profileCloneBusy ? '上传中…' : '上传替换' }}
-                  </button>
-                </div>
-              </template>
-              <p class="step-hint" v-else style="margin:0;">
-                先在「绑定音色」里选一个克隆音色，才能在这里替换参考音频。
+              <label class="control-label">克隆参考音频 <em class="field-note">对引用该音色的所有会话立即生效</em></label>
+              <p class="step-hint" v-if="profileBoundVoice && profileBoundVoice.type === 'clone'" style="margin:0 0 6px;">
+                当前：{{ profileBoundVoice.audio_filename || '（无参考音频）' }}
               </p>
+              <template v-else>
+                <p class="step-hint" style="margin:0 0 6px;">
+                  尚未绑定克隆音色：在这里上传或选一个文件，会创建新克隆音色并绑定到本档案。
+                </p>
+                <input type="text" v-model="profileNewCloneId" class="text-input" style="margin-bottom:8px;"
+                  placeholder="新音色 ID（留空 = 用档案名）">
+              </template>
+              <div class="freeform-actions">
+                <input type="file" accept=".mp3,.wav" @change="onProfileCloneFileChange">
+                <button class="btn-small" :disabled="profileCloneBusy" @click="uploadProfileCloneAudio">
+                  {{ profileCloneBusy ? '处理中…' : (boundCloneVoice ? '上传替换' : '上传并创建') }}
+                </button>
+              </div>
+              <div class="freeform-actions">
+                <select v-model="profilePickPath" class="select-input" style="min-width:240px;">
+                  <option value="">选择已有文件…</option>
+                  <option v-for="f in profileAudioFiles" :key="f.path" :value="f.path">
+                    {{ f.filename }}{{ f.used_by ? '（已用于 ' + f.used_by + '）' : '（未绑定）' }}
+                  </option>
+                </select>
+                <button class="btn-small" :disabled="profileCloneBusy || !profilePickPath" @click="bindProfileCloneFile">
+                  {{ profileCloneBusy ? '处理中…' : (boundCloneVoice ? '改用这个文件' : '用这个文件创建') }}
+                </button>
+              </div>
             </div>
 
             <div class="control-group full-width">
@@ -2134,10 +2195,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           <div v-if="freeformOpen" class="freeform-panel">
             <textarea v-model="freeformText" rows="4" class="text-input" placeholder="粘贴一段描述或人格片段，例如：说话温柔、语速偏慢、句尾轻轻上扬，像深夜电台主播"></textarea>
             <div class="freeform-actions">
-              <select v-model="freeformTarget" class="select-input">
-                <option value="style">按朗读风格解析（预置 / 克隆）</option>
-                <option value="design">按音色描述解析（设计）</option>
-              </select>
               <button class="btn-primary btn-small" :disabled="freeformBusy" @click="applyFreeform">{{ freeformBusy ? '解析中…' : '解析并填入' }}</button>
               <button class="btn-small" @click="freeformOpen = false">取消</button>
             </div>
