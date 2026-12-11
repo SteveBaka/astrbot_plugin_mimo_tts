@@ -1001,11 +1001,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
 
   const VoicesPage = {
     setup() {
-      const designId = ref('');
-      const designName = ref('');
-      const designDesc = ref('');
-      const cloneId = ref('');
-      const cloneFile = ref(null);
       const registeredVoices = ref([]);
       const loading = ref(false);
       const clonePool = ref({ global: { style_prompt: '', audio_tags: '' }, voices: [] });
@@ -1051,6 +1046,11 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       const profileNewCloneId = ref('');
       const profilePickPath = ref('');
       const profileAudioFiles = ref([]);
+      // 档案编辑器里创建设计音色（用本档案「音色描述」建，建完自动绑定）
+      const profileNewDesignId = ref('');
+      const profileDesignBusy = ref(false);
+      // 卡片头像上传暂存：voiceId -> File
+      const avatarEditFiles = reactive({});
       // 档案表单分区状态（v2.7.0 音色页重构）
       const profileAdvanced = ref(false);
       const freeformOpen = ref(false);
@@ -1068,65 +1068,82 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         loading.value = false;
       }
 
-      async function submitDesign() {
-        if (!designId.value.trim() || !designDesc.value.trim()) {
-          showError('请填写音色 ID 和描述');
-          return;
-        }
-        const res = await apiPost('voices/design', {
-          voice_id: designId.value.trim(),
-          name: designName.value.trim() || designId.value.trim(),
-          description: designDesc.value.trim()
-        });
-        if (res && res.error) {
-          showError(res.error);
-        } else if (res) {
-          showSuccess('设计音色已创建');
-          designId.value = '';
-          designName.value = '';
-          designDesc.value = '';
-          loadVoices();
-        } else {
-          showError('创建失败');
-        }
+      // 卡片头像：上传 / 移除（无头像时卡片留空位）
+      function onCardAvatarChange(vid, e) {
+        const f = (e.target.files && e.target.files[0]) || null;
+        if (f) avatarEditFiles[vid] = f;
+        else delete avatarEditFiles[vid];
       }
 
-      function onCloneFileChange(e) {
-        cloneFile.value = e.target.files[0] || null;
-      }
-
-      async function submitClone() {
-        if (!cloneId.value.trim()) {
-          showError('请输入音色 ID');
-          return;
-        }
-        if (!cloneFile.value) {
-          showError('请选择参考音频文件');
-          return;
-        }
-        const initRes = await apiPost('voices/clone-init', { voice_id: cloneId.value.trim() });
-        if (!initRes || initRes.error) {
-          showError(initRes?.error || '初始化失败');
+      async function uploadVoiceAvatar(v) {
+        const file = avatarEditFiles[v.id];
+        if (!file) {
+          showError('先选择一张头像图片');
           return;
         }
         try {
-          const b64 = await fileToBase64(cloneFile.value);
-          const res = await apiPost('voices/clone-file', {
+          const b64 = await fileToBase64(file);
+          const res = await apiPost('voices/avatar', {
+            voice_id: v.id,
             file_b64: b64,
-            filename: cloneFile.value.name || 'audio.wav',
+            filename: file.name || 'avatar.png'
           });
-          if (res && res.error) {
-            showError(res.error);
-          } else if (res) {
-            showSuccess('克隆音色已上传: ' + (res.path || ''));
-            cloneId.value = '';
-            cloneFile.value = null;
-            loadVoices();
-          } else {
-            showError('上传失败');
+          if (!res || res.error) {
+            showError((res && res.error) || '头像上传失败');
+            return;
           }
+          delete avatarEditFiles[v.id];
+          showSuccess('头像已更新');
+          loadVoices();
         } catch (e) {
-          showError('文件读取失败: ' + e.message);
+          showError('图片读取失败：' + (e.message || e));
+        }
+      }
+
+      async function removeVoiceAvatar(v) {
+        const res = await apiPost('voices/avatar', { voice_id: v.id, remove: true });
+        if (!res || res.error) {
+          showError((res && res.error) || '头像移除失败');
+          return;
+        }
+        showSuccess('头像已移除');
+        loadVoices();
+      }
+
+      // 档案编辑器创建设计音色：描述取本档案第 2 步的「音色描述」
+      async function createDesignVoice() {
+        const desc = (profileForm.design_description || '').trim();
+        if (!desc) {
+          showError('先在第 2 步填「音色描述」');
+          return;
+        }
+        const voiceId = (profileNewDesignId.value || profileForm.name || '')
+          .trim()
+          .replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]/g, '')
+          .slice(0, 32);
+        if (!voiceId) {
+          showError('先填一个音色 ID（或档案名）');
+          return;
+        }
+        if (profileDesignBusy.value) return;
+        profileDesignBusy.value = true;
+        try {
+          const res = await apiPost('voices/design', {
+            voice_id: voiceId,
+            name: voiceId,
+            description: desc
+          });
+          if (!res || res.error) {
+            showError((res && res.error) || '创建失败');
+            return;
+          }
+          showSuccess('已创建设计音色: ' + voiceId);
+          profileForm.voice = voiceId;
+          if (profileForm.modes.indexOf('design') < 0) toggleProfileMode('design');
+          profileNewDesignId.value = '';
+          loadVoices();
+        } finally {
+          profileDesignBusy.value = false;
         }
       }
 
@@ -1406,6 +1423,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         profileCloneFile.value = null;
         profileLockMode.value = false;
         profileNewCloneId.value = '';
+        profileNewDesignId.value = '';
         profilePickPath.value = '';
       }
 
@@ -1423,6 +1441,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         profileCloneFile.value = null;
         profileLockMode.value = !!p.tts_mode;
         profileNewCloneId.value = '';
+        profileNewDesignId.value = '';
         profilePickPath.value = '';
         Object.assign(profileForm, {
           id: p.id || '',
@@ -1595,6 +1614,10 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       const profileNeedsCloneAudio = computed(() =>
         profileForm.modes.indexOf('clone') >= 0
         || (profileBoundVoice.value && profileBoundVoice.value.type === 'clone')
+      );
+      const profileNeedsDesignVoice = computed(() =>
+        profileForm.modes.indexOf('design') >= 0
+        || (profileBoundVoice.value && profileBoundVoice.value.type === 'design')
       );
       const boundCloneVoice = computed(() =>
         profileBoundVoice.value && profileBoundVoice.value.type === 'clone'
@@ -1841,10 +1864,9 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       });
 
       return {
-        designId, designName, designDesc, cloneId, cloneFile,
         registeredVoices, loading, clonePool, loadingPool,
         designPool, loadingDesignPool, deleteConfirmId,
-        submitDesign, onCloneFileChange, submitClone, deleteVoice,
+        deleteVoice,
         cancelDelete, saveCloneStyleRow,
         loadDesignPool, saveDesignStyleRow, icon,
         // 卡片 + 试听 + JSON 预览 + 克隆音频编辑
@@ -1867,54 +1889,16 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         onProfileCloneFileChange, uploadProfileCloneAudio,
         profileLockMode, lockModeOptions, onProfileLockChange,
         boundCloneVoice, profileNewCloneId, profilePickPath,
-        profileAudioFiles, bindProfileCloneFile
+        profileAudioFiles, bindProfileCloneFile,
+        // 新建设计音色 + 卡片头像
+        profileNeedsDesignVoice, profileNewDesignId, profileDesignBusy,
+        createDesignVoice, avatarEditFiles, onCardAvatarChange,
+        uploadVoiceAvatar, removeVoiceAvatar
       };
     },
     template: `
 <div class="page voices-page">
   <div class="page-header"><h2><span v-html="icon('user-circle')"></span> 音色管理</h2></div>
-
-  <div class="voice-create-row">
-    <div class="card">
-      <div class="section-title"><span v-html="icon('palette')"></span> 声音设计</div>
-      <p style="color:var(--text-muted);font-size:12px;margin-bottom:14px;">
-        通过文字描述定义自定义音色，注册后可在合成页面切换到「设计」模式使用。
-      </p>
-      <div class="form-grid">
-        <div class="control-group">
-          <label class="control-label">音色 ID</label>
-          <input type="text" v-model="designId" placeholder="my_voice" class="text-input">
-        </div>
-        <div class="control-group">
-          <label class="control-label">名称（可选）</label>
-          <input type="text" v-model="designName" placeholder="显示名称" class="text-input">
-        </div>
-        <div class="control-group full-width">
-          <label class="control-label">音色描述 <span style="color:var(--accent);">*</span></label>
-          <textarea v-model="designDesc" placeholder="如：温柔甜美的年轻女声，语速适中" rows="3" class="text-input"></textarea>
-        </div>
-      </div>
-      <button class="btn-primary" @click="submitDesign" style="margin-top:8px;">注册声音</button>
-    </div>
-
-    <div class="card">
-      <div class="section-title"><span v-html="icon('copy')"></span> 声音克隆</div>
-      <p style="color:var(--text-muted);font-size:12px;margin-bottom:14px;">
-        上传参考音频文件克隆音色，注册后可在合成页面切换到「克隆」模式使用。
-      </p>
-      <div class="form-grid">
-        <div class="control-group">
-          <label class="control-label">音色 ID</label>
-          <input type="text" v-model="cloneId" placeholder="my_clone" class="text-input">
-        </div>
-        <div class="control-group">
-          <label class="control-label">参考音频（mp3/wav）</label>
-          <input type="file" accept=".mp3,.wav" @change="onCloneFileChange" class="file-input">
-        </div>
-      </div>
-      <button class="btn-primary" @click="submitClone" style="margin-top:8px;">上传并克隆</button>
-    </div>
-  </div>
 
   <div class="card" style="margin-top:20px;">
     <div class="section-title">
@@ -1949,30 +1933,34 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       </div>
     </div>
     <p style="color:var(--text-muted);font-size:12px;margin-bottom:14px;">
-      卡片可直接试听与编辑：设计音色改描述、克隆音色改风格、音频标签与参考音频，保存即与「插件配置」联动生效。
+      点铅笔直接编辑：设计音色改描述、克隆音色改风格/音频标签/参考音频，可上传人物头像；保存即与「插件配置」联动生效。新建音色在下方「风格档案」编辑器里完成。
     </p>
     <div v-if="loading" class="loading"><span class="spinner"></span> 加载中...</div>
-    <div v-else-if="registeredVoices.length === 0" class="empty-hint">暂无自定义音色，用上方表单注册第一个</div>
-    <div v-else class="voice-list">
-      <div v-for="v in registeredVoices" :key="v.id" class="voice-card">
-        <div class="voice-info">
-          <span class="voice-name">{{ v.name || v.id }}</span>
-          <span class="badge" :class="v.type">{{ v.type === 'design' ? '设计' : '克隆' }}</span>
+    <div v-else-if="registeredVoices.length === 0" class="empty-hint">暂无自定义音色，在下方「风格档案」编辑器里绑定音色处新建</div>
+    <div v-else class="voice-grid">
+      <div v-for="v in registeredVoices" :key="v.id" class="voice-tile">
+        <div class="voice-card-top">
+          <div class="voice-card-title">
+            <span class="voice-name">{{ v.name || v.id }}</span>
+            <span class="badge" :class="v.type">{{ v.type === 'design' ? '设计' : '克隆' }}</span>
+          </div>
+          <img v-if="v.avatar_b64" class="voice-avatar" :src="v.avatar_b64" alt="">
+          <div v-else class="voice-avatar voice-avatar-empty"></div>
+        </div>
+        <div class="voice-idline">
           <span class="voice-id">{{ v.id }}</span>
           <span v-if="v.type === 'clone' && v.audio_filename" class="voice-id" title="当前参考音频">{{ v.audio_filename }}</span>
-          <span v-if="v.type === 'clone' && v.has_audio === false" class="badge" style="background:#7a2e2e;">缺参考音频</span>
+          <span v-if="v.type === 'clone' && v.has_audio === false" class="badge badge-warn">缺参考音频</span>
         </div>
         <div class="voice-summary">{{ (v.type === 'design' ? v.description : v.style) || '（未填风格，回退全局）' }}</div>
-        <div class="voice-actions">
-          <button class="btn-small" @click="previewVoiceCard(v)" :disabled="previewingId === v.id">
+        <div class="voice-card-fill"></div>
+        <div class="voice-card-foot">
+          <button class="voice-preview-btn" @click="previewVoiceCard(v)" :disabled="previewingId === v.id">
             ▶ {{ previewingId === v.id ? '试听中…' : '试听' }}
           </button>
-          <button class="btn-small" @click="toggleExpand(v.id)"><span v-html="icon('edit')"></span> {{ expandedId === v.id ? '收起' : '编辑' }}</button>
-          <template v-if="deleteConfirmId === v.id">
-            <button class="btn-danger-small" @click="deleteVoice(v.id)">确认删除</button>
-            <button class="btn-small" @click="cancelDelete">取消</button>
-          </template>
-          <button v-else class="btn-danger-small" @click="deleteVoice(v.id)"><span v-html="icon('trash')"></span> 删除</button>
+          <button class="voice-edit-btn" @click="toggleExpand(v.id)" :title="expandedId === v.id ? '收起' : '编辑'">
+            <span v-html="icon('edit')"></span>
+          </button>
         </div>
         <div v-if="expandedId === v.id" class="voice-card-edit">
           <template v-if="v.type === 'design'">
@@ -1996,9 +1984,22 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
               <input type="text" v-model="cloneEditPaths[v.id]" class="text-input" style="margin-top:6px;" placeholder="或填服务器允许目录内的音频路径（如 clone/xxx.wav）；不修改则保持原文件">
             </div>
           </template>
+          <div class="control-group full-width">
+            <label class="control-label">人物头像（{{ v.avatar_filename || '未设置' }}）</label>
+            <div class="freeform-actions">
+              <input type="file" accept=".png,.jpg,.jpeg,.webp" @change="onCardAvatarChange(v.id, $event)">
+              <button class="btn-small" @click="uploadVoiceAvatar(v)">上传头像</button>
+              <button v-if="v.avatar_b64" class="btn-small" @click="removeVoiceAvatar(v)">移除头像</button>
+            </div>
+          </div>
           <div class="voice-actions" style="margin-top:8px;">
             <button class="btn-small" @click="saveVoiceCardStyle(v)"><span v-html="icon('save')"></span> 保存</button>
-            <button class="btn-small" @click="toggleExpand(v.id)">取消</button>
+            <template v-if="deleteConfirmId === v.id">
+              <button class="btn-danger-small" @click="deleteVoice(v.id)">确认删除</button>
+              <button class="btn-small" @click="cancelDelete">取消</button>
+            </template>
+            <button v-else class="btn-danger-small" @click="deleteVoice(v.id)"><span v-html="icon('trash')"></span> 删除</button>
+            <button class="btn-small" @click="toggleExpand(v.id)">收起</button>
           </div>
         </div>
       </div>
@@ -2172,6 +2173,23 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
                 </select>
                 <button class="btn-small" :disabled="profileCloneBusy || !profilePickPath" @click="bindProfileCloneFile">
                   {{ profileCloneBusy ? '处理中…' : (boundCloneVoice ? '改用这个文件' : '用这个文件创建') }}
+                </button>
+              </div>
+            </div>
+
+            <div class="control-group full-width" v-if="profileNeedsDesignVoice">
+              <label class="control-label">设计音色 <em class="field-note">创建后绑定到本档案</em></label>
+              <p class="step-hint" v-if="profileBoundVoice && profileBoundVoice.type === 'design'" style="margin:0 0 6px;">
+                当前绑定：{{ profileBoundVoice.name || profileBoundVoice.id }}。在这里可另建一个新设计音色并换绑。
+              </p>
+              <p class="step-hint" v-else style="margin:0 0 6px;">
+                用第 2 步的「音色描述」创建新设计音色并绑定到本档案。
+              </p>
+              <div class="freeform-actions">
+                <input type="text" v-model="profileNewDesignId" class="text-input" style="min-width:240px;"
+                  placeholder="新音色 ID（留空 = 用档案名）">
+                <button class="btn-small" :disabled="profileDesignBusy" @click="createDesignVoice">
+                  {{ profileDesignBusy ? '处理中…' : '创建设计音色' }}
                 </button>
               </div>
             </div>

@@ -535,14 +535,14 @@ class MiMoTTSPlugin(Star):
     @filter.command("voiceclone")
     @filter.permission_type(filter.PermissionType.ADMIN)
     async def cmd_voiceclone(self, event: AstrMessageEvent):
-        """声音克隆 /voiceclone <ID> <音频路径> 或 /voiceclone <音色名> 切换"""
+        """克隆音色 /voiceclone <音色名> 切换（创建/管理在 WebUI 音色管理）"""
         async for item in handle_voiceclone(self, event):
             yield item
 
     @filter.command("voicegen")
     @filter.permission_type(filter.PermissionType.ADMIN)
     async def cmd_voicegen(self, event: AstrMessageEvent):
-        """声音设计 /voicegen <ID> <描述文本>"""
+        """设计音色 /voicegen <音色名> 切换（创建/管理在 WebUI 音色管理）"""
         async for item in handle_voicegen(self, event):
             yield item
 

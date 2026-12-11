@@ -50,7 +50,7 @@
 
 1. **填 API Key**：插件配置 →「API 设置」→ 填入 `api_key`（MiMO 开放平台获取）并保存；
 2. **直接体验**：默认开启自动 TTS（LLM 回复自动生成语音）；`/mimo_say 你好呀` 手动合成，`/tts_help` 查看常用命令；
-3. **进阶玩法**：`/presetlist` 一键预设风格、`/sing 小星星亮晶晶` 唱歌（风格库见「唱歌优化」）、`/voicegen 温柔甜美` 一键创建设计音色、`/voiceclone <ID> <音频路径>` 声音克隆；想要「发语音才回语音」就在输出设置的「出音来源」只勾「语音输入」，想要概率出音再勾「触发概率掷骰」，需要口令朗读则勾「自然语言朗读」；要让模型先编故事再读，开启「创作型语音」并在 AstrBot 工具面板启用 `mimo_story_tts`；
+3. **进阶玩法**：`/presetlist` 一键预设风格、`/sing 小星星亮晶晶` 唱歌（风格库见「唱歌优化」）、`/voicegen <音色名>` / `/voiceclone <音色名>` 快速切换自定义音色（创建在 WebUI 音色管理）；想要「发语音才回语音」就在输出设置的「出音来源」只勾「语音输入」，想要概率出音再勾「触发概率掷骰」，需要口令朗读则勾「自然语言朗读」；要让模型先编故事再读，开启「创作型语音」并在 AstrBot 工具面板启用 `mimo_story_tts`；
 4. **可视化操作**：Voice Studio 插件页面支持试听、音色/配置/会话管理、日志查看。
 
 ## 配置
@@ -310,10 +310,11 @@
 /voice [音色ID]           # 查看/切换音色
 /voices                    # 列出所有内置音色
 /ttsswitch <模式>          # 切换 default / design / clone 输出模式
-/voiceclone <ID> <路径>    # 声音克隆（可选: /voiceclone <音色名> 切换 /cancel <音色名> 删除）
+/voiceclone <音色名>       # 切换克隆音色（创建/修改在 WebUI 音色管理）
 /voiceclone（无参数）       # 列出所有已注册的克隆音色
-/voicegen <ID> <描述>      # 声音设计（描述可填 style_examples 分类名，自动启用词表提示+画面感例句）
-/voicegen <分类名>         # 示例池分类名一键注册并切换设计音色（如 /voicegen 温柔甜美）
+/voiceclone cancel <音色名> # 取消注册克隆音色（当前使用中自动回退默认音色）
+/voicegen <音色名>         # 切换设计音色（创建/修改在 WebUI 音色管理）
+/voicegen（无参数）         # 列出所有已注册的设计音色
 /voicegen cancel <音色名>  # 取消注册设计音色（当前使用中自动回退默认音色）
 ```
 
@@ -321,30 +322,24 @@
 
 - 当前按官方能力接入 `mimo-v2.5-tts-voicedesign` 模型。
 - 插件配置中的"设计音色描述"用于全局控制设计音色风格。
-- 使用 `/voicegen <ID> <描述>` 可生成新的设计音色，并同步更新配置中的设计音色信息。
+- 在 WebUI「音色管理」创建设计音色（风格档案编辑器的「设计音色」或已配置音色卡片编辑），描述同步进设计音色风格控制池；`/voicegen <音色名>` 负责快速切换。
 - `mimo-v2.5-tts-voicedesign` 会直接读取 `user` 消息中的音色描述文本来生成定制音色，不依赖普通 TTS 的预置 `audio.voice`。
 - 当输出模式切换为 `design` 时，插件会改用 `design_model` 发起合成，并优先采用当前设计音色描述或配置中的 `design_voice_description`。
-- 若使用 `/voicegen <ID> <描述>`，插件会记录这条描述，之后切到 `design` 模式时可继续按该描述进行设计音色朗读。
-- **一键注册（v2.2.4）**：`/voicegen <分类名>`（如 `/voicegen 温柔甜美`）——未注册但精确命中风格示例池分类名时，自动登记为设计音色并切换（方案 A：完整词表提示+画面感例句随示例池条目自动生效）；已注册后再执行走普通切换，不重复注册。示例池 6 类风格一键变成可切换的设计音色（`/voice 温柔甜美` 直接切）。
+- 插件会记录设计音色描述，之后切到 `design` 模式时可继续按该描述进行设计音色朗读。
 - **删除（v2.2.4）**：`/voicegen cancel <音色名>` 取消注册设计音色；当前正在使用该音色时自动回退默认音色、输出模式切回「默认」。
 - **WebUI 试听一键保存（v2.2.5）**：Voice Studio 合成页选择「设计」模式后出现「设计描述」输入框——改描述即实时试听（`/tts` 接口按 `design_description` override，仅本次合成不落库）；试听满意点「保存为设计音色」（ID 留空用描述）→ 注册并自动选中，随时在「音色」下拉切换回听。调描述 → 试听 → 保存，设计音色体验闭环。
-- **设计音色风格控制池（v2.2.9）**：配置面板「声音设计 → 设计音色风格控制池（JSON）」是 design 音色描述的权威配置点（与「唱歌风格库」同款 JSON 编辑器：`name`=设计音色 ID、`description`=音色描述，**可填「风格示例池」分类名如「温柔甜美」精确引用**，留空 = 用全局 `design_voice_description`）——改配置即合成生效；`/voicegen` 与 WebUI「保存为设计音色」写入同一配置池，双向联动；音色管理页「设计音色风格控制池」区块可行内编辑并复制整池 JSON 备份。该池 + 风格示例池 + 克隆音色风格控制池构成导演模式素材库（角色/场景/指导三维刻画可直接引用）。
+- 设计音色风格控制池：配置面板「声音设计 → 设计音色风格控制池（JSON）」是 design 音色描述的权威配置点（与「唱歌风格库」同款 JSON 编辑器：`name`=设计音色 ID、`description`=音色描述，**可填「风格示例池」分类名如「温柔甜美」精确引用**，留空 = 用全局 `design_voice_description`）——改配置即合成生效；WebUI「保存为设计音色」与音色管理页卡片编辑写入同一配置池，双向联动；音色管理页「设计音色风格控制池」区块可行内编辑并复制整池 JSON 备份。该池 + 风格示例池 + 克隆音色风格控制池构成导演模式素材库（角色/场景/指导三维刻画可直接引用）。
 
 #### 声音克隆（VoiceClone）
 
 - 当前按官方能力接入 `mimo-v2.5-tts-voiceclone` 模型。
-- 使用 `/voiceclone <ID> <本地音频路径>` 可登记一个"本地参考音频音色"。
-- **在v2.0.0版本更新之后，可以通过 `plugin-page` 页面上传需要克隆的音色，并自动注册音色ID且将文件放置对应位置，然后在启用插件的适配器发送 `/voiceclone my_clone` 即可使用该克隆音色**
+- 克隆音色在 WebUI「音色管理」创建：风格档案编辑器里上传/选参考音频一键创建，或在已配置音色卡片里替换参考音频；`/voiceclone <音色名>` 负责快速切换。
 - **推荐上传位置：AstrBot 数据目录下的 `data/plugin_data/astrbot_plugin_mimo_tts/clone/` 文件夹。**
-- 插件启动时会自动创建该 `clone/` 目录，可直接把待克隆音频放进去使用。
-- 推荐流程如下：
-  1. 将参考音频上传/放入 AstrBot 的 `data/plugin_data/astrbot_plugin_mimo_tts/clone/` 文件夹；
-  2. 例如文件实际放置为 `data/plugin_data/astrbot_plugin_mimo_tts/clone/sample.wav`；
-  3. 然后执行 `/voiceclone my_clone clone/sample.wav` 完成登记；
-- 按 AstrBot 插件开发规范，大文件应尽量放在 `data/plugin_data/{plugin_name}/` 下，因此 clone 参考音频现在也按该规范存放，而不是继续放在插件代码目录中。
+- 插件启动时会自动创建该 `clone/` 目录，也可以直接把待克隆音频放进去，创建时选「用这个文件创建」。
+- 按 AstrBot 插件开发规范，大文件应尽量放在 `data/plugin_data/{plugin_name}/` 下，因此 clone 参考音频按该规范存放，而不是继续放在插件代码目录中。
 - 已加入本地文件存在性、文件类型、最小体积校验。
-- `/voiceclone` 不会再调用不存在的"预注册接口"；插件会在真正合成时，将参考音频转成 `data:{MIME_TYPE};base64,...` 后通过 `chat/completions` 的 `audio.voice` 传给官方 `mimo-v2.5-tts-voiceclone` 模型。
-- 执行 `/voiceclone` 后，插件会自动记录该参考音频路径，并可配合 `/ttsswitch clone` 进入克隆输出模式。
+- 插件不会调用不存在的"预注册接口"；会在真正合成时，将参考音频转成 `data:{MIME_TYPE};base64,...` 后通过 `chat/completions` 的 `audio.voice` 传给官方 `mimo-v2.5-tts-voiceclone` 模型。
+- 创建/切换克隆音色后，可配合 `/ttsswitch clone` 进入克隆输出模式。
 - 支持通过以下两个配置项细化克隆音色的输出风格（现可以通过开启LLM 音色润色功能自动调用）：
   - `clone_style_prompt`：自然语言风格控制（v2.2.0 起描述中的官方风格词如"温柔/磁性"自动提取并追加分类结构化提示；可填 `style_examples` 分类名如「温柔甜美」精确引用示例池条目）
   - `clone_audio_tags`：音频标签控制
@@ -368,7 +363,8 @@ AstrBot/
 ```
 
 ```bash
-/voiceclone my_clone clone/sample.wav
+# 先在 WebUI 音色管理（风格档案 / 已配置音色）创建克隆音色 my_clone 并绑定参考音频
+/voiceclone my_clone
 /ttsswitch clone
 /mimo_say 这是一段使用克隆音色生成的测试语音
 ```
@@ -434,8 +430,8 @@ AstrBot/
 | `/voice` | 查看/切换音色 | ✅ |
 | `/voices` | 列出所有内置音色 | ✅ |
 | `/ttsswitch` | 切换 TTS 输出模式 | ✅ |
-| `/voiceclone` | 声音克隆 | ✅ |
-| `/voicegen` | 声音设计（分类名一键注册 / cancel 删除） | ✅ |
+| `/voiceclone` | 克隆音色切换 / 列表 / 取消注册 | ✅ |
+| `/voicegen` | 设计音色切换 / 列表 / 取消注册 | ✅ |
 | `/ttsformat` | 设置音频输出格式 | ✅ |
 | `/ttsconfig` | 查看当前会话 TTS 配置 | ✅ |
 
@@ -484,11 +480,8 @@ AstrBot/
 # 快速切换参数
 /mimo_say 滚！ -emotion angry -speed 1.3 -stress on
 
-# 声音设计：示例池分类名一键注册并切换（方案 A：词表提示+画面感例句自动生效）
-/voicegen 温柔甜美
-
-# 声音设计：自定义描述注册
-/voicegen 我的声音 像薄荷糖一样清新
+# 切换设计音色（创建在 WebUI 音色管理 → 风格档案 / 已配置音色卡片）
+/voicegen 我的声音
 
 # 取消设计音色注册（当前使用中自动回退默认音色）
 /voicegen cancel 我的声音

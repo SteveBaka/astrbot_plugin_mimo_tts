@@ -175,6 +175,23 @@ async def api_list_voices(plugin):
             entry["has_audio"] = bool(audio_path)
             entry["audio_path"] = audio_path
             entry["audio_filename"] = Path(audio_path).name if audio_path else ""
+        avatar_path = str(v.get("avatar", "") or "")
+        if avatar_path and Path(avatar_path).exists():
+            try:
+                suffix = Path(avatar_path).suffix.lower().lstrip(".")
+                mime = {
+                    "png": "image/png",
+                    "jpg": "image/jpeg",
+                    "jpeg": "image/jpeg",
+                    "webp": "image/webp",
+                }.get(suffix, "image/png")
+                entry["avatar_b64"] = (
+                    f"data:{mime};base64,"
+                    f"{base64.b64encode(Path(avatar_path).read_bytes()).decode()}"
+                )
+                entry["avatar_filename"] = Path(avatar_path).name
+            except OSError:
+                pass
         custom.append(entry)
     return jsonify(
         {
@@ -338,6 +355,63 @@ async def api_clone_audio_files(plugin):
                 }
             )
     return jsonify({"files": files})
+
+
+async def api_voice_avatar(plugin):
+    """上传/移除音色人物头像（png/jpg/webp，落盘数据目录 avatars/）。"""
+    from quart import jsonify, request
+
+    body = await request.json or {}
+    voice_id = _re.sub(
+        r"[^a-zA-Z0-9_\-\u4e00-\u9fff]", "", str(body.get("voice_id", "")).strip()
+    )
+    if not voice_id:
+        return jsonify({"error": "缺少 voice_id"}), 400
+    info = plugin._voice_manager.get_voice(voice_id)
+    if not info:
+        return jsonify({"error": f"未找到音色: {voice_id}"}), 404
+
+    old_path = str(info.get("avatar", "") or "")
+
+    def _drop_old_file(path_str: str) -> None:
+        if not path_str:
+            return
+        try:
+            p = Path(path_str)
+            if p.parent.name == "avatars":
+                p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    if body.get("remove"):
+        plugin._voice_manager.set_avatar(voice_id, "")
+        _drop_old_file(old_path)
+        return jsonify({"status": "ok", "removed": True})
+
+    file_b64 = str(body.get("file_b64", "") or "").strip()
+    if not file_b64:
+        return jsonify({"error": "缺少图片数据"}), 400
+    if len(file_b64) > 4 * 1024 * 1024:
+        return jsonify({"error": "图片过大（最大约 3MB）"}), 400
+    filename = str(body.get("filename", "avatar.png") or "avatar.png")
+    suffix = Path(filename).suffix.lower()
+    if suffix not in (".png", ".jpg", ".jpeg", ".webp"):
+        return jsonify({"error": "仅支持 png/jpg/webp 图片"}), 400
+    try:
+        img_bytes = base64.b64decode(file_b64)
+    except Exception:
+        return jsonify({"error": "图片数据 Base64 解码失败"}), 400
+
+    avatar_dir = plugin._data_dir / "avatars"
+    avatar_dir.mkdir(parents=True, exist_ok=True)
+    save_path = (avatar_dir / f"{voice_id}{suffix}").resolve()
+    save_path.write_bytes(img_bytes)
+    if old_path and old_path != str(save_path):
+        _drop_old_file(old_path)
+    plugin._voice_manager.set_avatar(voice_id, str(save_path))
+    return jsonify(
+        {"status": "ok", "voice_id": voice_id, "avatar_filename": save_path.name}
+    )
 
 
 async def api_design_voice(plugin):
@@ -546,8 +620,17 @@ async def api_delete_voice(plugin):
     voice_id = body.get("voice_id", "")
     if not voice_id:
         return jsonify({"error": "缺少 voice_id"}), 400
+    info = plugin._voice_manager.get_voice(voice_id) or {}
     ok = plugin._voice_manager.remove_voice(voice_id)
     if ok:
+        avatar_path = str(info.get("avatar", "") or "")
+        if avatar_path:
+            try:
+                p = Path(avatar_path)
+                if p.parent.name == "avatars":
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
         # 联动清理：删除音色时同步移除克隆/设计风格控制池条目；
         # 清理失败不影响删除本身（防御性，v2.2.9）
         for cleaner in ("remove_clone_pool_entry", "remove_design_pool_entry"):
@@ -1138,6 +1221,7 @@ def register_web_apis(context, plugin) -> None:
         ("voices/clone-file", api_clone_file, ["POST"], "上传克隆音频"),
         ("voices/clone-audio", api_clone_audio, ["POST"], "设置克隆音色参考音频（不存在则创建）"),
         ("voices/clone-audio-files", api_clone_audio_files, ["GET"], "可选克隆参考音频文件列表"),
+        ("voices/avatar", api_voice_avatar, ["POST"], "上传/移除音色人物头像"),
         ("voices/design", api_design_voice, ["POST"], "注册设计音色"),
         ("voices/clone-style", api_clone_style, ["POST"], "保存克隆音色风格"),
         (

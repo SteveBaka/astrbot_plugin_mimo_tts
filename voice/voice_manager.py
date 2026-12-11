@@ -173,6 +173,11 @@ class VoiceManager:
             except Exception:
                 normalized_kwargs["audio_path"] = str(audio_path)
 
+        # 头像跟随音色存续：替换参考音频等重新登记不能把已上传的头像冲掉
+        old_entry = self._voices.get(voice_id) or {}
+        if old_entry.get("avatar") and "avatar" not in normalized_kwargs:
+            normalized_kwargs["avatar"] = old_entry["avatar"]
+
         self._voices[voice_id] = {
             "voice_id": voice_id,
             "name": name or voice_id,
@@ -181,6 +186,18 @@ class VoiceManager:
         }
         self._save_registry()
         logger.info("Voice registered: %s (model=%s)", voice_id, model)
+
+    def set_avatar(self, voice_id: str, avatar_path: str) -> bool:
+        """设置/清空音色头像（空字符串 = 清空）。"""
+        info = self._voices.get(voice_id)
+        if not info:
+            return False
+        if avatar_path:
+            info["avatar"] = avatar_path
+        else:
+            info.pop("avatar", None)
+        self._save_registry()
+        return True
 
     def get_clone_audio_path(self, voice_id: str) -> str:
         """Get local reference audio path for a clone voice."""
