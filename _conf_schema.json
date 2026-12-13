@@ -621,6 +621,39 @@
       }
     }
   },
+  "persona_settings": {
+    "description": "人格助手与风格档案",
+    "type": "object",
+    "items": {
+      "persona_enabled": {
+        "type": "bool",
+        "description": "启用人格助手",
+        "hint": "在 WebUI 中读取 AstrBot 人格 prompt，一键生成声音风格档案；运行时不读人格，不增加任何延迟",
+        "default": true
+      },
+      "persona_llm_provider": {
+        "type": "string",
+        "description": "编译用 LLM Provider",
+        "hint": "留空 = 跟随当前对话的 Provider",
+        "default": ""
+      },
+      "persona_compile_timeout": {
+        "type": "int",
+        "description": "编译超时（秒）",
+        "hint": "0 = 不限制；编译是按钮触发的一次性动作，建议 15 秒以内",
+        "default": 15
+      },
+      "voice_profiles": {
+        "type": "text",
+        "description": "风格档案池（JSON）",
+        "hint": "‼️ JSON 数组，最外层必须有 [ ]。每项：id / name / style_hint（风格指令，预置与克隆音色用）/ design_description（音色描述，voicedesign 用）/ preview_text（试听文本）/ voice / emotion / speed（0=不覆盖）/ pitch / audio_tags / sing_style / tts_mode / source_persona_id / notes。档案是引用不是拷贝：会话只存 profile_id，改档案即同步所有引用它的会话；优先级 单次请求 > 档案 > 会话字段 > 全局。WebUI 音色页同步可观测与编辑",
+        "obvious_hint": true,
+        "editor_mode": true,
+        "editor_language": "json",
+        "default": "[]"
+      }
+    }
+  },
   "presets": {
     "description": "预设描述",
     "type": "object",

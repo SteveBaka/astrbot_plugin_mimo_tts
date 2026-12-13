@@ -48,6 +48,8 @@ def sanitize_user_settings(data: dict) -> dict:
         "director_payload": "",
         # 进入导演前的 voice/tts_mode 快照；/direct off 时恢复并清空
         "director_snapshot": None,
+        # 风格档案引用：非空时档案字段覆盖会话对应字段（改动同步）
+        "profile_id": "",
     }
     cleaned = dict(defaults)
     if isinstance(data, dict):
@@ -64,6 +66,7 @@ def sanitize_user_settings(data: dict) -> dict:
     cleaned["voice"] = str(cleaned.get("voice", "mimo_default") or "mimo_default")
     cleaned["emotion"] = str(cleaned.get("emotion", "") or "")
     cleaned["style_hint"] = str(cleaned.get("style_hint", "") or "")
+    cleaned["profile_id"] = str(cleaned.get("profile_id", "") or "").strip()[:64]
     # 唱歌风格组："" = 继承全局（与其他会话字段惯例同构）
     cleaned["sing_style"] = str(cleaned.get("sing_style", "") or "")[:20]
     cleaned["tts_mode"] = str(cleaned.get("tts_mode", "default") or "default")
@@ -303,6 +306,7 @@ class UserStateManager:
                 "director_mode": "",
                 "director_payload": "",
                 "director_snapshot": None,
+                "profile_id": "",
             }
         self.touch_user(uid)
         return self._user_settings[uid]

@@ -1,6 +1,6 @@
 # astrbot_plugin_mimo_tts
 
-[![AstrBot](https://img.shields.io/badge/AstrBot-v4.26.0+-blue)](https://github.com/AstrBotDevs/AstrBot)
+[![AstrBot](https://img.shields.io/badge/AstrBot-v4.30.0+-blue)](https://github.com/AstrBotDevs/AstrBot)
 [![License](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
 基于 [MiMO-V2.5-TTS](https://platform.xiaomimimo.com/docs/usage-guide/speech-synthesis-v2.5) 的精细化语音合成插件，适配 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 聊天机器人框架。
@@ -21,12 +21,14 @@
 - [x]音量控制：轻声/正常/大声
 - [x]语速/音高：0.5-2.0x 语速，-12-+12 音高
 - [x]声音克隆 & 设计：支持自定义音色生成与调用
+- [x]人格助手 & 风格档案：读取 AstrBot 人格 prompt 一键生成声音风格档案；多个会话可引用同一档案，改档案即同步所有会话（运行时不读人格，不增加延迟）
 - [x]输出模式切换：支持 默认 / 设计 / 克隆 三种 TTS 输出来源
 - [x]文字同步开关：可控制自动 TTS 时是否同时保留文字消息
-- [x]智能自适应模式：语音输入强制出音 / 纯文字不出（不掷骰）；自然语言「用语音说/朗读…」直接合成
+- [x]出音来源多选：语音输入强制出音、概率掷骰、自然语言朗读可 OR 共存；自然语言「用语音说/朗读…」直接合成
+- [x]创作型语音：LLM 工具 `mimo_story_tts` 先创作正文再朗读（如「用小花的语气读一段睡前小故事」）
 - [x]文本分段 TTS：长文本自动切分，每段独立掷骰出语音，命中段=文字+语音、未命中段=纯文字兜底（可配置丢弃），配合文字异步发送实现「先文字后语音」
 - [x]LLM 音色润色：调用 LLM 为文本注入 MiMO 音频标签，增强语音表现力
-- [x]Voice Studio WebUI：内置可视化管理界面，支持语音合成、音色管理、插件配置、会话管理
+- [x]Voice Studio WebUI：内置可视化管理界面，支持语音合成、音色管理、插件配置、会话管理；音色页可对克隆/设计风格池做 JSON 批量导入（合并/覆盖，兼容旧格式键名）
 - [x]配置即时落盘：Dashboard / Studio / 命令三处写入同步保存，重启或热重载不丢失；保存只提交改动字段
 - [x]错误原因透出：接口失败时直接返回具体报错原因
 - [x]多用户独立：每人独立设置，互不干扰
@@ -40,13 +42,15 @@
 
 请在 **AstrBot 插件** 内使用本仓库地址下载安装本插件。
 
+> 本版本起声明 `astrbot_version: ">=4.30,<5"`：AstrBot 4.30.1+ 会在安装时校验该范围，低于 4.30 的核心会直接拒绝安装；4.30 要求 **Python 3.12+**。
+
 安装后在插件管理中启用并配置插件。
 
 ## 快速开始
 
 1. **填 API Key**：插件配置 →「API 设置」→ 填入 `api_key`（MiMO 开放平台获取）并保存；
 2. **直接体验**：默认开启自动 TTS（LLM 回复自动生成语音）；`/mimo_say 你好呀` 手动合成，`/tts_help` 查看常用命令；
-3. **进阶玩法**：`/presetlist` 一键预设风格、`/sing 小星星亮晶晶` 唱歌（风格库见「唱歌优化」）、`/voicegen 温柔甜美` 一键创建设计音色、`/voiceclone <ID> <音频路径>` 声音克隆；想要「发语音才回语音、纯文字不出音」，在输出设置勾选「智能自适应模式」并保留「语音输入」触发条件，需要口令朗读则再勾「自然语言朗读」；
+3. **进阶玩法**：`/presetlist` 一键预设风格、`/sing 小星星亮晶晶` 唱歌（风格库见「唱歌优化」）、`/voicegen 温柔甜美` 一键创建设计音色、`/voiceclone <ID> <音频路径>` 声音克隆；想要「发语音才回语音」就在输出设置的「出音来源」只勾「语音输入」，想要概率出音再勾「触发概率掷骰」，需要口令朗读则勾「自然语言朗读」；要让模型先编故事再读，开启「创作型语音」并在 AstrBot 工具面板启用 `mimo_story_tts`；
 4. **可视化操作**：Voice Studio 插件页面支持试听、音色/配置/会话管理、日志查看。
 
 ## 配置
@@ -61,14 +65,13 @@
 | `default_voice` | 默认音色 | `mimo_default` |
 | `audio_format` | 输出格式(mp3/wav/ogg) | `wav` |
 | `auto_tts` | 自动拦截 LLM 输出 | `true` |
-| `smart_auto_tts_mode` | 智能自适应模式（开启后自动回复不按概率掷骰，按「语音输入」触发） | `false` |
-| `adaptive_triggers` | 智能触发条件（多选勾选；`voice_input`=语音强制出音需智能模式；`nl_voice`=自然语言朗读「用语音说/朗读…」勾选即生效） | `["voice_input"]` |
+| `adaptive_triggers` | 出音来源多选（OR 共存）：`voice_input`=语音输入强制出音；`nl_voice`=自然语言朗读「用语音说/朗读…」；`dice`=按 `probability` 掷骰 | `["voice_input"]` |
 | `stream_llm_tts_compat` | AstrBot 流式输出下仍自动补音（文字平台直播，全文一条音；与分段二选一） | `true` |
 | `tts_stream_synthesis` | MiMO TTS API 流式合成（实验；仅 default 非唱歌路径，失败降级非流式） | `false` |
 | `stream_tts_timeout` | 流式合成总超时（秒，最小 5） | `60` |
 | `send_text_with_tts` | 自动 TTS 时是否同步发送文字 | `true` |
 | `send_text_async` | 文字异步发送（文字先发、语音后台补发；仅非流式） | `false` |
-| `probability` | 自动 TTS 触发概率（经典模式；智能模式不掷骰） | `0.8` |
+| `probability` | 自动配音触发概率（勾选 `dice` 出音来源后生效；与分段概率相乘） | `0.8` |
 | `min_text_length` | 最小朗读字数（低于则跳过自动 TTS） | `5` |
 | `max_text_length` | 最大朗读字数（超出则跳过；>= 最小值+1） | `500` |
 | `default_speed` | 默认语速 | `1.0` |
@@ -85,7 +88,7 @@
 | `design_enabled` | 启用声音设计（隐藏项，默认开） | `true` |
 | `design_model` | 音色设计模型 | `mimo-v2.5-tts-voicedesign` |
 | `design_voice_description` | 设计音色描述：可填 style_examples 分类名精确引用（如"温柔甜美"，自动补全词表提示+画面感示例，快速切换），或自由描述（官方词自动匹配示例池） | - |
-| `design_style_pool` | 设计音色风格控制池（JSON：name/description；留空回退全局描述）。配置页与音色管理页同源 | `[]` |
+| `design_style_pool` | 设计音色风格控制池（JSON：name/description；留空回退全局描述）。配置页与音色管理页同源，音色页支持合并/覆盖两种批量导入 | `[]` |
 | `style_examples` | 风格示例池（导演模式先导，JSON：name/words/examples；design 描述命中风格词时自动并入参考示例） | 内置 6 类 |
 | `director_enabled` | 启用导演模式（/direct + WebUI 控制台；注入 default/克隆/唱歌） | `false` |
 | `director_parse_llm` | LLM 自由解析（内置场景/三维稿未命中时） | `false` |
@@ -102,7 +105,7 @@
 | `clone_voice_id` | 克隆音色 ID | - |
 | `clone_style_prompt` | 克隆音色自然语言风格控制 | - |
 | `clone_audio_tags` | 克隆音色音频标签控制 | - |
-| `clone_style_pool` | 克隆音色风格控制池（JSON：name/style/audio_tags；留空回退全局）。配置页与音色管理页同源，保存即落盘 | `[]` |
+| `clone_style_pool` | 克隆音色风格控制池（JSON：name/style/audio_tags；留空回退全局）。配置页与音色管理页同源，保存即落盘；音色页支持合并/覆盖两种批量导入 | `[]` |
 | `sing_voice` | 唱歌模式默认音色（预置音色名或风格库组名，组名自动用其绑定 voice） | 空（使用当前音色） |
 | `sing_styles` | 唱歌风格库（JSON，内置"小雪/小花"双组预设；tags 演绎词；style_tags 风格标签词；voice/speed/pitch 可选预设） | 内置示例 |
 | `sing_lyrics_polish` | 唱歌歌词 LLM 润色（关闭零影响） | `false` |
@@ -115,6 +118,13 @@
 | `nl_sing_enabled` | 自然语言触发唱歌（正则快路径） | `false` |
 | `nl_sing_cooldown` | 自然语言唱歌冷却（秒，0=不限） | `30` |
 | `nl_sing_tool` | NL 唱歌 LLM 工具兜底（与 nl_sing_enabled 同开） | `false` |
+| `creative_enabled` | 启用创作型语音（LLM 工具 `mimo_story_tts`；需在 AstrBot 工具面板启用该工具） | `false` |
+| `creative_llm_provider` | 创作 LLM Provider（留空用当前对话模型） | 空 |
+| `creative_prompt` | 创作提示词模板（`{brief}`=创作要求、`{length}`=篇幅；留空用内置模板） | 内置模板 |
+| `creative_max_chars` | 创作正文长度上限（字，50~2000，超出按句末截断且不切断标签） | `220` |
+| `creative_inline_tags` | 创作直出语气标签（提示词直接产出 `(风格)`/`[标签]`，跳过二次润色，省一次 LLM 往返；关闭恢复旧链路） | `true` |
+| `creative_cooldown` | 创作语音冷却（秒，0=不限） | `30` |
+| `creative_timeout` | 创作 LLM 超时（秒，0=不限，超时放弃本次创作与语音） | `30` |
 | `enable_segmentation` | 启用文本分段 TTS（**仅非流式**；与流式自动 TTS 为二选一，流式下降级全文单音） | `false` |
 | `segment_pattern` | 分段规则（sentence/paragraph/comma/mixed） | `sentence` |
 | `segment_max_count` | 分段数量上限 | `10` |
@@ -124,7 +134,12 @@
 | `display_polished_text` | 展示文字用润色后文本（与语音内容一致，兜底小模型改写原文） | `false` |
 | `polish_llm_provider` | 润色 LLM Provider（留空用当前模型） | - |
 | `polish_prompt` | 润色提示词（专业语音润色专家，`{text}` 为原文占位符；留空用内置新模板） | - |
+| `polish_timeout` | 润色 LLM 超时（秒，0=不限）；超时降级为原文直接合成，避免推理型模型长时间思考拖慢语音 | `8` |
 | `optimize_text_preview` | 官方智能润色（仅设计模式，与 LLM 润色二选一） | `false` |
+| `persona_enabled` | 启用人格助手（WebUI 读取 AstrBot 人格一键生成风格档案；运行时不读人格，不增加任何延迟） | `true` |
+| `persona_llm_provider` | 人格编译 LLM Provider（留空用当前对话 Provider） | - |
+| `persona_compile_timeout` | 人格编译超时（秒，0=不限；编译是按钮触发的一次性动作） | `15` |
+| `voice_profiles` | 风格档案池（JSON；WebUI 音色页可视化编辑。会话按 `profile_id` 引用，改档案即同步所有引用它的会话） | `[]` |
 | `temperature` | 采样温度（0.0~1.5，TTS 建议 0.6） | `0.6` |
 | `top_p` | 核采样阈值（0.01~1.0） | `0.95` |
 | `timeout` | API 请求超时（秒） | `60` |
@@ -199,6 +214,22 @@
 > 防误触：风格/音色名需已存在（未命中会回复可用列表）；无风格句式要求歌词 ≥4 字且非疑问句（"你会唱歌吗"不触发）；同一对话有冷却（默认 30 秒）。
 >
 > 再开启「NL 唱歌 LLM 工具兜底」后，正则未命中的自由措辞（如"来一段小雪唱的"）由 LLM 工具解析演唱（后台合成不阻塞回复，未命中风格名自动作为一次性提示词）。需确认 WebUI 工具面板中 `mimo_sing_song` 已启用。
+
+### 创作型语音（可选）
+
+需要 LLM 先按你的要求创作内容、再把内容读出来时使用。它与「用语音说…」的显式朗读不同：显式朗读的正文是用户给的、不允许改写；创作型的正文由 LLM 生成。
+
+开启「创作型语音」后，在 AstrBot WebUI 的工具面板启用 `mimo_story_tts`，然后：
+
+```text
+@bot 用小花的语气读一段睡前小故事
+@bot 编一段 200 字左右的深夜电台开场白
+```
+
+- 工具参数：`brief`（创作要求）、`length`（short/medium/long）、`style`（可选风格词，同时并入创作提示词与 TTS 风格控制）。
+- 执行顺序：后台由 LLM 创作正文 → 写入当前对话历史 → 先发文字、再合成语音。
+- 防刷：同一对话有冷却（默认 30 秒），正文长度有上限（默认 220 字）；创作失败不发语音。
+- 不做正则快路径：「创作 vs 朗读」只能靠内容是否已给全判断，交给 LLM 工具解析更稳。
 
 ### 导演模式（可选）
 

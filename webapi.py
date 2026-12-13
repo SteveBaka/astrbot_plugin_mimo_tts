@@ -14,6 +14,11 @@ import re as _re
 from pathlib import Path
 
 from .core.adaptive_tts import CONTENT_EXPLICIT_READ, CONTENT_EXPLICIT_SING
+from .core.config import (
+    merge_pool_entries,
+    parse_clone_pool_payload,
+    parse_design_pool_payload,
+)
 from .core.synthesis_request import TTSRequest
 from .tts.synthesis import normalize_tts_mode
 
@@ -83,6 +88,8 @@ async def api_tts_synthesize(plugin):
         "sing_voice_override",
         "design_description",
         "clone_style_prompt",
+        "clone_audio_tags",
+        "style_hint",
         "director_sticky",
         "director_pending",
         "tts_stream_synthesis",
@@ -143,15 +150,32 @@ async def api_list_voices(plugin):
     registered = plugin._voice_manager.list_voices()
     custom = []
     for v in registered:
-        model = v.get("model", "voiceclone")
+        model = str(v.get("model", "voiceclone")).lower()
         vtype = "design" if model == "voicedesign" else "clone"
-        custom.append(
-            {
-                "id": v.get("voice_id", ""),
-                "name": v.get("name", ""),
-                "type": vtype,
-            }
-        )
+        vid = v.get("voice_id", "")
+        entry = {
+            "id": vid,
+            "name": v.get("name", vid),
+            "type": vtype,
+        }
+        if vtype == "design":
+            pool_entry = plugin.config.get_design_pool_entry(vid) or {}
+            entry["description"] = pool_entry.get("description", "") or str(
+                v.get("description", "")
+            )
+        else:
+            pool_entry = plugin.config.get_clone_pool_entry(vid) or {}
+            entry["style"] = pool_entry.get("style", "") or str(
+                v.get("style_prompt", "")
+            )
+            entry["audio_tags"] = pool_entry.get("audio_tags", "") or str(
+                v.get("audio_tags", "")
+            )
+            audio_path = plugin._voice_manager.get_clone_audio_path(vid)
+            entry["has_audio"] = bool(audio_path)
+            entry["audio_path"] = audio_path
+            entry["audio_filename"] = Path(audio_path).name if audio_path else ""
+        custom.append(entry)
     return jsonify(
         {
             "builtin": builtin,
@@ -207,6 +231,77 @@ async def api_clone_file(plugin):
     return jsonify({"status": "ok", "voice_id": voice_id, "path": str(save_path)})
 
 
+async def api_clone_audio(plugin):
+    """更新已注册克隆音色的参考音频（支持上传新文件或指定允许目录内的本地路径）。"""
+    from quart import jsonify, request
+
+    body = await request.json or {}
+    voice_id = _re.sub(
+        r"[^a-zA-Z0-9_\-\u4e00-\u9fff]", "", str(body.get("voice_id", "")).strip()
+    )
+    if not voice_id:
+        return jsonify({"error": "缺少 voice_id"}), 400
+    info = plugin._voice_manager.get_voice(voice_id)
+    if not info or str(info.get("model", "")).lower() != "voiceclone":
+        return jsonify({"error": f"未找到克隆音色: {voice_id}"}), 404
+
+    existing_name = str(info.get("name", voice_id) or voice_id)
+    file_b64 = str(body.get("file_b64", "") or "").strip()
+    raw_audio_path = str(body.get("audio_path", "") or "").strip()
+
+    if file_b64:
+        filename = str(body.get("filename", "audio.wav") or "audio.wav")
+        if len(file_b64) > 20 * 1024 * 1024:
+            return jsonify({"error": "文件过大（最大约 15MB）"}), 400
+        suffix = Path(filename).suffix.lower()
+        if suffix not in (".mp3", ".wav"):
+            return jsonify({"error": "仅支持 mp3/wav 格式"}), 400
+        try:
+            audio_bytes = base64.b64decode(file_b64)
+        except Exception:
+            return jsonify({"error": "音频数据 Base64 解码失败"}), 400
+        clone_dir = plugin._data_dir / "clone"
+        clone_dir.mkdir(parents=True, exist_ok=True)
+        save_path = clone_dir / f"{voice_id}{suffix}"
+        save_path.write_bytes(audio_bytes)
+        final_path = str(save_path.resolve())
+    elif raw_audio_path:
+        synth = getattr(plugin, "_synth", None)
+        if synth is not None:
+            try:
+                resolved = synth.resolve_clone_audio_path(raw_audio_path)
+            except PermissionError as exc:
+                return jsonify({"error": str(exc)}), 403
+        else:
+            resolved = Path(raw_audio_path)
+        if not resolved.exists() or not resolved.is_file():
+            return jsonify({"error": f"参考音频文件不存在: {raw_audio_path}"}), 400
+        if resolved.suffix.lower() not in (".mp3", ".wav"):
+            return jsonify({"error": "仅支持 mp3/wav 格式"}), 400
+        final_path = str(resolved)
+    else:
+        return jsonify({"error": "请上传音频文件或提供本地音频路径"}), 400
+
+    try:
+        plugin._voice_manager.register_voice(
+            voice_id,
+            name=existing_name,
+            model="voiceclone",
+            audio_path=final_path,
+        )
+    except PermissionError as exc:
+        return jsonify({"error": str(exc)}), 403
+
+    return jsonify(
+        {
+            "status": "ok",
+            "voice_id": voice_id,
+            "audio_path": final_path,
+            "audio_filename": Path(final_path).name,
+        }
+    )
+
+
 async def api_design_voice(plugin):
     """注册设计音色 / 保存 per-voice 设计描述（WebUI 一键保存 + 设计池行内编辑）。
 
@@ -250,7 +345,8 @@ async def api_design_style_pool(plugin):
         if str(v.get("model", "")).lower() == "voicedesign"
     }
     voices = []
-    for entry in plugin.config.design_style_pool:
+    pool = plugin.config.design_style_pool
+    for entry in pool:
         if entry.get("name") in registered:
             voices.append(
                 {
@@ -268,6 +364,8 @@ async def api_design_style_pool(plugin):
                 ),
             },
             "voices": voices,
+            "raw": pool,
+            "unregistered": [e.get("name", "") for e in pool if e.get("name") not in registered],
         }
     )
 
@@ -311,7 +409,8 @@ async def api_clone_style_pool(plugin):
         if str(v.get("model", "")).lower() == "voiceclone"
     }
     voices = []
-    for entry in plugin.config.clone_style_pool:
+    pool = plugin.config.clone_style_pool
+    for entry in pool:
         if entry.get("name") in registered:
             voices.append(
                 {
@@ -329,6 +428,75 @@ async def api_clone_style_pool(plugin):
                 "audio_tags": str(plugin.config.get("clone_audio_tags", "") or ""),
             },
             "voices": voices,
+            "raw": pool,
+            "unregistered": [e.get("name", "") for e in pool if e.get("name") not in registered],
+        }
+    )
+
+
+async def api_style_pool_import(plugin):
+    """批量导入 / 整池覆盖音色风格控制池（v2.6.2）。
+
+    body: ``kind``（clone/design）、``mode``（merge/replace）、
+    ``entries``（JSON 数组）或 ``raw``（JSON 文本，二选一）。
+    字段别名映射见 ``core.config.parse_*_pool_payload``，便于迁移旧格式。
+    未注册音色的条目照样落库，注册后自动生效。
+    """
+    from quart import jsonify, request
+
+    from astrbot.api import logger
+
+    body = await request.json or {}
+    kind = str(body.get("kind", "")).strip().lower()
+    mode = str(body.get("mode", "merge")).strip().lower()
+    if kind not in ("clone", "design"):
+        return jsonify({"error": "kind 须为 clone / design"}), 400
+    if mode not in ("merge", "replace"):
+        return jsonify({"error": "mode 须为 merge / replace"}), 400
+
+    payload = body.get("entries")
+    if payload is None:
+        payload = body.get("raw", "")
+    parser = parse_clone_pool_payload if kind == "clone" else parse_design_pool_payload
+    incoming, skipped = parser(payload)
+
+    if kind == "clone":
+        pool = plugin.config.clone_style_pool
+        final = incoming if mode == "replace" else merge_pool_entries(pool, incoming)
+        plugin.config.set_clone_style_pool(final)
+        registered = {
+            v.get("voice_id", "")
+            for v in plugin._voice_manager.list_voices()
+            if str(v.get("model", "")).lower() == "voiceclone"
+        }
+    else:
+        pool = plugin.config.design_style_pool
+        final = incoming if mode == "replace" else merge_pool_entries(pool, incoming)
+        plugin.config.set_design_style_pool(final)
+        registered = {
+            v.get("voice_id", "")
+            for v in plugin._voice_manager.list_voices()
+            if str(v.get("model", "")).lower() == "voicedesign"
+        }
+
+    unregistered = [e.get("name", "") for e in final if e.get("name") not in registered]
+    logger.info(
+        "MiMO TTS: style pool import kind=%s mode=%s count=%s skipped=%s unregistered=%s",
+        kind,
+        mode,
+        len(incoming),
+        skipped,
+        len(unregistered),
+    )
+    return jsonify(
+        {
+            "status": "ok",
+            "kind": kind,
+            "mode": mode,
+            "count": len(incoming),
+            "skipped": skipped,
+            "unregistered": unregistered,
+            "pool": final,
         }
     )
 
@@ -387,6 +555,12 @@ async def api_update_session(plugin):
         "enable_segmentation",
         "enable_voice_polish",
         "sing_style",
+        # 风格档案与风格通道（v2.6.0）：profile_id 非空时档案字段优先
+        "style_hint",
+        "profile_id",
+        "clone_style_prompt",
+        "clone_audio_tags",
+        "design_description",
     }
     filtered = {k: v for k, v in settings.items() if k in allowed}
     uset = plugin.user_state.get_settings(uid, normalize_tts_mode)
@@ -464,6 +638,88 @@ async def api_log_stats(plugin):
 def _director_uid(raw) -> str:
     uid = str(raw or "webui").strip()[:100]
     return uid or "webui"
+
+
+async def api_list_personas(plugin):
+    """列出 AstrBot 人格（供 WebUI 选择生成素材）。"""
+    from quart import jsonify
+
+    from .core.persona_voice import list_personas
+
+    return jsonify({"personas": await list_personas(plugin)})
+
+
+async def api_compile_persona(plugin):
+    """按钮触发：把人格 prompt 编译成声音风格档案草稿（不落库）。
+
+    target=style → style_hint 通道（预置/克隆音色）；
+    target=design → design_description + preview_text 通道（voicedesign）。
+    """
+    from quart import jsonify, request
+
+    from .core.persona_voice import compile_voice_profile
+
+    if not plugin.config.persona_enabled:
+        return jsonify({"error": "人格助手未启用，请先在配置中打开"}), 400
+
+    body = await request.json or {}
+    uid = str(body.get("uid", "") or "webui")[:100]
+    plugin.plog.info(
+        "PersonaCompile",
+        f"编译请求 uid={uid} persona={body.get('persona_id') or '-'} "
+        f"target={body.get('target', 'style')}",
+    )
+    result = await compile_voice_profile(
+        plugin,
+        persona_id=str(body.get("persona_id", "") or ""),
+        raw_prompt=str(body.get("raw_prompt", "") or ""),
+        target=str(body.get("target", "style")),
+        uid=uid,
+    )
+    if result.get("error"):
+        return jsonify(result), 400
+    return jsonify({"status": "ok", **result})
+
+
+async def api_session_persona(plugin):
+    """查某会话当前绑定的人格（umo → 对话 → persona）。"""
+    from quart import jsonify, request
+
+    from .core.persona_voice import resolve_session_persona
+
+    uid = str(request.args.get("uid", "") or "")[:100]
+    return jsonify(await resolve_session_persona(plugin, uid))
+
+
+async def api_list_profiles(plugin):
+    """风格档案列表。"""
+    from quart import jsonify
+
+    return jsonify({"profiles": plugin.config.voice_profiles})
+
+
+async def api_save_profile(plugin):
+    """新增或更新风格档案（引用式：改档案即同步所有引用它的会话）。"""
+    from quart import jsonify, request
+
+    body = await request.json or {}
+    entry = body.get("profile") or {}
+    if not isinstance(entry, dict) or not entry:
+        return jsonify({"error": "缺少 profile 对象"}), 400
+    if not plugin.config.upsert_voice_profile(entry):
+        return jsonify({"error": "档案无效：缺少 id 或字段非法"}), 400
+    return jsonify({"status": "ok", "profiles": plugin.config.voice_profiles})
+
+
+async def api_delete_profile(plugin):
+    """删除风格档案；引用它的会话自动回退全局配置。"""
+    from quart import jsonify, request
+
+    body = await request.json or {}
+    profile_id = str(body.get("profile_id", "") or "")
+    if not plugin.config.remove_voice_profile(profile_id):
+        return jsonify({"error": f"未找到档案: {profile_id}"}), 404
+    return jsonify({"status": "ok"})
 
 
 async def api_director_scenes(plugin):
@@ -759,6 +1015,7 @@ def register_web_apis(context, plugin) -> None:
         ("voices", api_list_voices, ["GET"], "获取音色列表"),
         ("voices/clone-init", api_clone_init, ["POST"], "初始化克隆"),
         ("voices/clone-file", api_clone_file, ["POST"], "上传克隆音频"),
+        ("voices/clone-audio", api_clone_audio, ["POST"], "更新克隆音色参考音频"),
         ("voices/design", api_design_voice, ["POST"], "注册设计音色"),
         ("voices/clone-style", api_clone_style, ["POST"], "保存克隆音色风格"),
         (
@@ -773,7 +1030,14 @@ def register_web_apis(context, plugin) -> None:
             ["GET"],
             "设计音色风格控制池",
         ),
+        ("voices/style-pool", api_style_pool_import, ["POST"], "批量导入音色风格池"),
         ("voices/delete", api_delete_voice, ["POST"], "删除音色"),
+        ("personas", api_list_personas, ["GET"], "AstrBot 人格列表"),
+        ("personas/compile", api_compile_persona, ["POST"], "人格编译为风格档案草稿"),
+        ("sessions/persona", api_session_persona, ["GET"], "会话当前人格"),
+        ("profiles", api_list_profiles, ["GET"], "风格档案列表"),
+        ("profiles/save", api_save_profile, ["POST"], "保存风格档案"),
+        ("profiles/delete", api_delete_profile, ["POST"], "删除风格档案"),
         ("sessions", api_list_sessions, ["GET"], "获取会话配置列表"),
         ("sessions/update", api_update_session, ["POST"], "更新会话配置"),
         ("sessions/delete", api_delete_session, ["POST"], "删除会话配置"),
