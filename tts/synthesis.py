@@ -568,21 +568,6 @@ class TTSSynthesizer:
         requested_fmt = format_override or get_effective_audio_format(uid)
         fmt = requested_fmt
 
-        sing_voice_override = uset.get("sing_voice_override")
-        if uset["sing"] and sing_voice_override:
-            current_voice = self.resolve_voice(
-                self._map_sing_voice_candidate(sing_voice_override)
-            )
-            uset["voice"] = current_voice
-        elif uset["sing"]:
-            is_custom_voice = uset["voice"] != self._config.default_voice
-            if not is_custom_voice:
-                sing_voice_cfg = self._config.sing_voice.strip()
-                if sing_voice_cfg:
-                    current_voice = self.resolve_voice(
-                        self._map_sing_voice_candidate(sing_voice_cfg)
-                    )
-                    uset["voice"] = current_voice
         if uset["sing"]:
             # 唱歌链路编排已模块化至 tts/sing.py
             final_text, prompt = await prepare_sing(
@@ -608,11 +593,10 @@ class TTSSynthesizer:
         if uset["sing"]:
             # 唱歌仅 mimo-v2.5-tts（预置音色）支持：强制回退 default 模型，
             # 跳过 design/clone 路由与其 prompt 增强；自定义克隆/设计音色 ID
-            # 不被基础模型接受，需兜底到预置音色（sing_voice > default_voice）。
+            # 不被基础模型接受，需兜底到预置音色（default_voice > mimo_default）。
             voice_id = uset.get("voice") or ""
             if not any(v["id"] == voice_id for v in MIMO_VOICE_LIST):
                 for raw_candidate in (
-                    self._config.sing_voice.strip(),
                     self._config.default_voice.strip(),
                     "mimo_default",
                 ):

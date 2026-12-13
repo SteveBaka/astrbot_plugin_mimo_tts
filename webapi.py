@@ -85,7 +85,6 @@ async def api_tts_synthesize(plugin):
         "tts_mode",
         "sing",
         "sing_style",
-        "sing_voice_override",
         "design_description",
         "clone_style_prompt",
         "clone_audio_tags",

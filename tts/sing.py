@@ -136,10 +136,6 @@ async def prepare_sing(
         str(uset.get("sing_style_override") or "").strip()
         or str(uset.get("sing_style") or "").strip()
     )
-    if named and synth._config.find_sing_style_by_name(named) is None:
-        logger.warning(
-            "MiMO TTS: sing style %r not found in library, falling back", named
-        )
     style_text, static_tags, style_source, group = resolve_sing_style(
         synth._config.sing_styles,
         named,
@@ -149,7 +145,7 @@ async def prepare_sing(
     # 组预设覆盖（voice/speed/pitch，仅本次合成、不持久化）：
     # speed/pitch 写入 uset 后需重建控制 prompt；命令显式 -音色 优先于组 voice
     if group:
-        if group.get("voice") and not uset.get("sing_voice_override"):
+        if group.get("voice"):
             uset["voice"] = synth.resolve_voice(group["voice"])
         prompt_changed = False
         if group.get("speed") is not None:

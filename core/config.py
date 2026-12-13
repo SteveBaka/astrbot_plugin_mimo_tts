@@ -504,6 +504,10 @@ def resolve_sing_style(
         return "，".join(free_parts), group_tags, "free", group
     if group_style:
         return group_style, group_tags, f"group:{group['name']}", group
+    if named and not group:
+        # 未命中风格库组名 → 风格档案/会话写入的内联演绎描述，
+        # 按自由文本走 user 通道（与 -p 同通道，仅优先级更低）
+        return named[:_SING_STYLE_TEXT_MAX], [], "inline", None
     return "", [], "none", group
 
 
@@ -542,7 +546,6 @@ class ConfigManager:
         "model": "mimo-v2.5-tts",
         # Voice settings
         "default_voice": "mimo_default",
-        "sing_voice": "",
         "sing_styles": SING_STYLES_PRESET,
         "sing_lyrics_polish": False,
         "sing_polish_llm_provider": "",
@@ -931,10 +934,6 @@ class ConfigManager:
     @property
     def default_voice(self) -> str:
         return str(self._flat.get("default_voice", "mimo_default"))
-
-    @property
-    def sing_voice(self) -> str:
-        return str(self._flat.get("sing_voice", ""))
 
     @property
     def sing_styles(self) -> list[dict]:

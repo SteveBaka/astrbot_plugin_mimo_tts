@@ -40,8 +40,13 @@ _PITCH_UNSET = None
 
 # 能力声明：这个档案在哪些输出模式下有内容可读，仅作提示与校验，
 # 不进 VOICE_PROFILE_FIELDS——输出模式仍由会话/单次请求决定。
-_PROFILE_MODES: tuple[str, ...] = ("default", "clone", "design")
-_MODE_ALIASES = {"默认": "default", "克隆": "clone", "设计": "design"}
+_PROFILE_MODES: tuple[str, ...] = ("default", "clone", "design", "sing")
+_MODE_ALIASES = {
+    "默认": "default",
+    "克隆": "clone",
+    "设计": "design",
+    "唱歌": "sing",
+}
 
 
 def _normalize_modes(raw: Any) -> list[str]:
@@ -126,7 +131,8 @@ def normalize_voice_profile(entry: Any) -> Optional[dict]:
         "clone_audio_tags": str(entry.get("clone_audio_tags", "") or "").strip()[:200],
         "clone_audio_path": str(entry.get("clone_audio_path", "") or "").strip()[:500],
         "avatar": str(entry.get("avatar", "") or "").strip()[:500],
-        "sing_style": str(entry.get("sing_style", "") or "").strip()[:20],
+        # 唱歌演绎：风格库组名，或未命中组名时按内联描述走 user 通道
+        "sing_style": str(entry.get("sing_style", "") or "").strip()[:800],
         "tts_mode": str(entry.get("tts_mode", "") or "").strip()[:16],
         "source_persona_id": str(entry.get("source_persona_id", "") or "").strip()[:64],
         "notes": str(entry.get("notes", "") or "").strip()[:500],
@@ -187,6 +193,20 @@ def find_profile_by_name_or_id(profiles: list[dict], query: str) -> Optional[dic
     return None
 
 
+def sing_overrides_from_profile(profile: dict) -> dict:
+    """从档案抽取唱歌一次性覆盖字段（演绎 + 音色/语速/音高），不落会话。"""
+    out: dict[str, Any] = {}
+    style = str(profile.get("sing_style", "") or "").strip()
+    out["sing_style_override"] = style or str(profile.get("name", "") or "").strip()
+    if profile.get("voice"):
+        out["voice"] = str(profile["voice"]).strip()
+    if profile.get("speed"):
+        out["speed"] = float(profile["speed"])
+    if profile.get("pitch") is not None:
+        out["pitch"] = int(profile["pitch"])
+    return out
+
+
 def list_profiles_for_mode(profiles: list[dict], mode: str) -> list[dict]:
     """筛选可在指定输出模式下直接使用的风格档案。"""
     target = str(mode or "").strip().lower()
@@ -199,6 +219,9 @@ def list_profiles_for_mode(profiles: list[dict], mode: str) -> list[dict]:
                 out.append(p)
         elif target == "design":
             if str(p.get("design_description", "") or "").strip():
+                out.append(p)
+        elif target == "sing":
+            if str(p.get("sing_style", "") or "").strip():
                 out.append(p)
         else:
             out.append(p)

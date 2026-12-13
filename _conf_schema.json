@@ -337,12 +337,6 @@
         "editor_language": "json",
         "default": "[\n  {\n    \"name\": \"小雪\",\n    \"style\": \"声音清澈，温柔甜美\",\n    \"tags\": \"轻笑\",\n    \"voice\": \"茉莉\",\n    \"speed\": 1.5,\n    \"pitch\": 1\n  },\n  {\n    \"name\": \"小花\",\n    \"style\": \"温柔甜美的可爱风格\",\n    \"tags\": \"可爱\",\n    \"style_tags\": \"可爱\",\n    \"voice\": \"冰糖\",\n    \"speed\": 1.1,\n    \"pitch\": 1\n  }\n]"
       },
-      "sing_voice": {
-        "type": "string",
-        "description": "唱歌模式默认音色",
-        "hint": "预置音色名（冰糖/茉莉/…）或风格库组名（自动使用该组绑定 voice）；留空使用当前音色",
-        "default": ""
-      },
       "sing_lyrics_polish": {
         "type": "bool",
         "description": "唱歌歌词 LLM 润色",
