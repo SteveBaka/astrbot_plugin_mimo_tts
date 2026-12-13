@@ -13,6 +13,11 @@ from typing import TYPE_CHECKING, Optional
 
 from astrbot.api import logger
 
+from ..core.adaptive_tts import (
+    CONTENT_LLM_REPLY,
+    should_warn_double_polish,
+    valves_for,
+)
 from ..core.constants import MIMO_VOICE_LIST
 from ..core.director_composer import apply_director_to_prompt, director_state_label
 from ..core.style_lib import (
@@ -77,6 +82,8 @@ class TTSSynthesizer:
         # 歌词润色回调（main.py 注入 _polish_lyrics_with_llm）：
         # None 或配置开关关闭时零影响（sing-mode-feature.md §4.3）
         self.lyrics_polisher = None
+        # 流式首音落盘文件（provider 首片回调产出）；非流式恒 None
+        self.last_first_audio: Optional[Path] = None
 
     @property
     def provider(self) -> Optional[MiMOProvider]:
@@ -476,8 +483,10 @@ class TTSSynthesizer:
         format_override: Optional[str] = None,
         emotion_override: Optional[str] = None,
         settings_override: Optional[dict] = None,
+        content_type: str = CONTENT_LLM_REPLY,
     ) -> Optional[Path]:
         """Run TTS and return the audio file path."""
+        valves = valves_for(content_type)
         provider = self.ensure_provider()
         if not provider:
             raise RuntimeError("API Key 未配置。请在配置中设置 api_key。")
@@ -622,12 +631,16 @@ class TTSSynthesizer:
                 prompt = merge_prompt_parts(design_description, prompt)
                 # 官方 voicedesign 智能润色参数（仅设计模式生效）；
                 # 与插件 LLM 润色同时开启时提示二选一，避免双重润色
+                if should_warn_double_polish(
+                    mode,
+                    self._config.optimize_text_preview,
+                    self._config.enable_voice_polish,
+                ):
+                    logger.warning(
+                        "MiMO TTS: optimize_text_preview 与 LLM 音色润色同时开启，"
+                        "可能双重润色，建议在配置中二选一"
+                    )
                 if self._config.optimize_text_preview:
-                    if self._config.enable_voice_polish:
-                        logger.warning(
-                            "MiMO TTS: optimize_text_preview 与 LLM 音色润色同时开启，"
-                            "可能双重润色，建议在配置中二选一"
-                        )
                     logger.info(
                         "MiMO TTS: optimize_text_preview=true (voicedesign 官方润色)"
                     )
@@ -650,7 +663,7 @@ class TTSSynthesizer:
 
         # 导演模式（§16.10 / P3b）：default + clone + 唱歌（唱歌强制 default）；
         # design 仍排除（user=音色身份，见 §16.2）。开关关闭时零改动。
-        if mode in ("default", "clone") and self._config.director_enabled:
+        if valves[1] and mode in ("default", "clone") and self._config.director_enabled:
             before = prompt
             prompt = apply_director_to_prompt(
                 prompt,
@@ -669,6 +682,22 @@ class TTSSynthesizer:
         stream_flag = uset.get("tts_stream_synthesis")
         if stream_flag is None:
             stream_flag = self._config.tts_stream_synthesis
+        use_stream = bool(stream_flag and mode == "default" and not uset.get("sing"))
+
+        tmp_dir = self._data_dir / "temp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        ts = int(time.time() * 1000)
+
+        first_audio: Optional[Path] = None
+
+        def _on_first_ready(chunk: bytes, chunk_fmt: str) -> None:
+            nonlocal first_audio
+            path = tmp_dir / f"mimo_{ts}_head.{chunk_fmt or actual_fmt_fallback}"
+            path.write_bytes(chunk)
+            first_audio = path
+
+        actual_fmt_fallback = str(fmt or "wav").lower()
+
         raw = await provider.synthesize(
             text=final_text,
             voice=voice_id or None,
@@ -681,8 +710,9 @@ class TTSSynthesizer:
             optimize_text_preview=(
                 self._config.optimize_text_preview and mode == "design"
             ),
-            use_stream=bool(stream_flag and mode == "default" and not uset.get("sing")),
+            use_stream=use_stream,
             stream_timeout=self._config.stream_tts_timeout,
+            on_first_ready=_on_first_ready if use_stream else None,
         )
         if not raw:
             raise RuntimeError(provider.last_error or "MiMO TTS 合成失败，请查看日志。")
@@ -705,4 +735,5 @@ class TTSSynthesizer:
         ts = int(time.time() * 1000)
         out = tmp_dir / f"mimo_{ts}.{actual_fmt}"
         out.write_bytes(raw)
+        self.last_first_audio = first_audio
         return out

@@ -16,13 +16,16 @@ from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 from astrbot.api.message_components import Plain, Record
 
+from ..core.adaptive_tts import CONTENT_LLM_REPLY
 from ..core.stream_compat import is_streaming_result
+from ..core.synthesis_request import TTSRequest
 from ..core.text_utils import (
     build_audio_only_chain,
     extract_auto_tts_text,
     looks_like_hidden_prompt_or_reasoning,
     strip_tts_tags,
 )
+from ._helpers import send_audio
 from .segmenting import execute_segmented_reply
 
 
@@ -50,18 +53,21 @@ async def send_tts_audio_background(
     """
     try:
         if tts_text is None:
-            tts_text = text
             if polish_enabled:
                 logger.info("MiMO TTS: voice polish in background, calling LLM...")
                 plugin.plog.info("Polish", f"LLM 润色触发 uid={uid}")
-                tts_text = await plugin._polish_text_with_llm(text, uid)
+            tts_text = await plugin._prepare_tts_text(text, uid, CONTENT_LLM_REPLY)
 
         emo_override = _detect_emotion(plugin._get_user_settings(uid), text)
-        audio_path = await plugin._do_tts(tts_text, uid, emotion_override=emo_override)
-        if audio_path:
-            chain_msg = MessageChain()
-            chain_msg.chain.append(Record.fromFileSystem(str(audio_path)))
-            await event.send(chain_msg)
+        audio_path = await plugin._synthesize(
+            TTSRequest(
+                text=tts_text,
+                uid=uid,
+                content_type=CONTENT_LLM_REPLY,
+                emotion_override=emo_override,
+            )
+        )
+        await send_audio(event, audio_path)
     except Exception as e:
         logger.warning("MiMO TTS: background TTS failed: %s", e)
         plugin.plog.error("TTS", f"后台合成失败: {e}")
@@ -144,7 +150,9 @@ async def handle_auto_tts(plugin, event: AstrMessageEvent) -> None:
     if plugin._should_send_text_with_tts(uid):
         if plugin._should_send_text_async(uid):
             if display_polished:
-                tts_text = await plugin._polish_text_with_llm(plain, uid)
+                tts_text = await plugin._prepare_tts_text(
+                    plain, uid, CONTENT_LLM_REPLY
+                )
                 plugin.plog.info("Polish", f"LLM 润色触发 uid={uid} (display_polished)")
                 await event.send(MessageChain().message(strip_tts_tags(tts_text)))
                 result.chain = []
@@ -163,11 +171,16 @@ async def handle_auto_tts(plugin, event: AstrMessageEvent) -> None:
             if polish_enabled:
                 logger.info("MiMO TTS: voice polish enabled, calling LLM...")
                 plugin.plog.info("Polish", f"LLM 润色触发 uid={uid}")
-                tts_text = await plugin._polish_text_with_llm(plain, uid)
+            tts_text = await plugin._prepare_tts_text(plain, uid, CONTENT_LLM_REPLY)
 
             try:
-                audio_path = await plugin._do_tts(
-                    tts_text, uid, emotion_override=_detect_emotion(uset, plain)
+                audio_path = await plugin._synthesize(
+                    TTSRequest(
+                        text=tts_text,
+                        uid=uid,
+                        content_type=CONTENT_LLM_REPLY,
+                        emotion_override=_detect_emotion(uset, plain),
+                    )
                 )
                 if audio_path:
                     result.chain.append(Record.fromFileSystem(str(audio_path)))
@@ -188,11 +201,16 @@ async def handle_auto_tts(plugin, event: AstrMessageEvent) -> None:
         if polish_enabled:
             logger.info("MiMO TTS: voice polish enabled, calling LLM...")
             plugin.plog.info("Polish", f"LLM 润色触发 uid={uid}")
-            tts_text = await plugin._polish_text_with_llm(plain, uid)
+        tts_text = await plugin._prepare_tts_text(plain, uid, CONTENT_LLM_REPLY)
 
         try:
-            audio_path = await plugin._do_tts(
-                tts_text, uid, emotion_override=_detect_emotion(uset, plain)
+            audio_path = await plugin._synthesize(
+                TTSRequest(
+                    text=tts_text,
+                    uid=uid,
+                    content_type=CONTENT_LLM_REPLY,
+                    emotion_override=_detect_emotion(uset, plain),
+                )
             )
             if audio_path:
                 audio_comp = Record.fromFileSystem(str(audio_path))

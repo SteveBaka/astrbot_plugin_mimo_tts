@@ -108,6 +108,29 @@ class MiMOProvider:
             wav_file.writeframes(audio_bytes)
         return buf.getvalue()
 
+    @staticmethod
+    def _is_complete_container(data: bytes) -> bool:
+        """判断单片是否自带完整容器头（RIFF / OggS / MP3 帧）。"""
+        return (
+            data.startswith(b"RIFF")
+            or data.startswith(b"OggS")
+            or MiMOProvider._looks_like_mp3(data)
+        )
+
+    @staticmethod
+    def _split_complete_chunks(decoded: list[bytes]) -> list[bytes]:
+        """流式首音快路径筛选。
+
+        网关分两种下发型：真·分片（首个 chunk 无容器头，必须全拼）与
+        「每个 chunk 都是独立完整音频」（可先发首段先出声）。只在前者
+        以外的情形切分，避免把半截 PCM 当成品播放。
+        """
+        if len(decoded) < 2:
+            return []
+        if not all(MiMOProvider._is_complete_container(c) for c in decoded):
+            return []
+        return decoded
+
     def _normalize_audio_bytes(
         self, audio_bytes: bytes, requested_format: str
     ) -> tuple[bytes, str]:
@@ -295,11 +318,18 @@ class MiMOProvider:
         payload: dict,
         requested_format: str,
         stream_timeout: int,
+        on_first_ready=None,
     ) -> Optional[tuple[bytes, str]]:
-        """SSE 流式拉取音频片段并拼接；失败抛异常由上层降级非流式。"""
+        """SSE 流式拉取音频片段并拼接；失败抛异常由上层降级非流式。
+
+        ``on_first_ready(bytes, fmt)``：网关按完整容器逐片下发时，收到第一片
+        即可回调落盘并先发首段语音，把首音延迟从「整段合成时长」压到
+        「第一片到达时间」。真·分片（无容器头）不回调，仍走全拼。
+        """
         timeout = aiohttp.ClientTimeout(total=max(5, int(stream_timeout or 60)))
         session = aiohttp.ClientSession(timeout=timeout)
         chunks_b64: list[str] = []
+        first_ready_sent = False
         try:
             async with session.post(url, headers=headers, json=payload) as resp:
                 if not (200 <= resp.status < 300):
@@ -330,6 +360,23 @@ class MiMOProvider:
                         b64 = self._extract_stream_audio_b64(obj)
                         if b64:
                             chunks_b64.append(b64)
+                            if on_first_ready is None or first_ready_sent:
+                                continue
+                            head = base64.b64decode(b64)
+                            # 首片自带完整容器才敢先发，否则后续拼接会出坏音
+                            if self._is_complete_container(head):
+                                first_ready_sent = True
+                                try:
+                                    on_first_ready(
+                                        *self._normalize_audio_bytes(
+                                            head, requested_format
+                                        )
+                                    )
+                                except Exception as e:
+                                    logger.warning(
+                                        "MiMO TTS: stream first-chunk dispatch failed: %s",
+                                        e,
+                                    )
         finally:
             await session.close()
 
@@ -357,6 +404,7 @@ class MiMOProvider:
         optimize_text_preview: bool = False,
         use_stream: bool = False,
         stream_timeout: int = 60,
+        on_first_ready=None,
     ) -> Optional[bytes]:
         """Synthesize text to audio bytes.
 
@@ -462,7 +510,7 @@ class MiMOProvider:
                     stream_timeout,
                 )
                 result = await self._post_stream_once(
-                    url, headers, payload, fmt, stream_timeout
+                    url, headers, payload, fmt, stream_timeout, on_first_ready
                 )
                 if result:
                     normalized_bytes, actual_format = result

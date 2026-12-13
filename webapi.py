@@ -13,24 +13,16 @@ import base64
 import re as _re
 from pathlib import Path
 
+from .core.adaptive_tts import CONTENT_EXPLICIT_READ, CONTENT_EXPLICIT_SING
+from .core.synthesis_request import TTSRequest
 from .tts.synthesis import normalize_tts_mode
 
 
 def _plugin_version() -> str:
     """Read version from metadata.yaml (plugin root is parent of this file's package)."""
-    try:
-        import yaml
+    from .core.plugin_meta import read_plugin_version
 
-        meta_path = Path(__file__).resolve().parent / "metadata.yaml"
-        if meta_path.exists():
-            with open(meta_path, "r", encoding="utf-8") as f:
-                meta = yaml.safe_load(f) or {}
-            v = str(meta.get("version", "")).strip()
-            if v:
-                return v
-    except Exception:
-        pass
-    return "unknown"
+    return read_plugin_version(Path(__file__).resolve().parent)
 
 
 async def api_health(plugin):
@@ -73,10 +65,6 @@ async def api_tts_synthesize(plugin):
         f"合成请求 uid={uid} len={len(text)} polish={body.get('voice_polish', False)}",
     )
 
-    # LLM 润色（仅当请求中明确启用时）
-    if body.get("voice_polish"):
-        text = await plugin._polish_text_with_llm(text, uid)
-
     overrides = {}
     for key in (
         "emotion",
@@ -112,11 +100,26 @@ async def api_tts_synthesize(plugin):
             emotion_override = overrides.pop("emotion")
 
     try:
-        audio_path = await plugin._do_tts(
-            text,
-            uid,
-            emotion_override=emotion_override,
-            settings_override=overrides or None,
+        content_type = (
+            CONTENT_EXPLICIT_SING if overrides.get("sing") else CONTENT_EXPLICIT_READ
+        )
+        # 试听页的「润色」是单次请求自带的显式勾选，优先于会话设置与矩阵默认值
+        if body.get("voice_polish"):
+            text = await plugin._prepare_tts_text(
+                text,
+                uid,
+                content_type,
+                polish_enabled=True,
+                force_polish=True,
+            )
+        audio_path = await plugin._synthesize(
+            TTSRequest(
+                text=text,
+                uid=uid,
+                content_type=content_type,
+                emotion_override=emotion_override,
+                settings_override=overrides or None,
+            )
         )
         if audio_path:
             audio_bytes = audio_path.read_bytes()

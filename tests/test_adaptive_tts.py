@@ -20,6 +20,7 @@ from core.adaptive_tts import (
     parse_adaptive_triggers,
     parse_trigger_sources,
     should_auto_tts,
+    should_warn_double_polish,
     valves_for,
 )
 from core.stream_compat import resolve_tts_active
@@ -160,8 +161,17 @@ def test_resolve_tts_active_caches_dice_once(monkeypatch):
 # ── 内容类型 × 阀门矩阵 ──
 
 def test_valve_matrix():
-    assert valves_for(CONTENT_EXPLICIT_READ) == (False, False, False, True, True)
+    # explicit_read 保留导演注入（/direct 后接 /mimo_say 的既有用法）
+    assert valves_for(CONTENT_EXPLICIT_READ) == (False, True, False, True, True)
     assert valves_for(CONTENT_EXPLICIT_SING) == (False, True, True, False, False)
     assert valves_for(CONTENT_CREATIVE) == (True, True, False, True, True)
     assert valves_for(CONTENT_LLM_REPLY) == (True, True, False, True, True)
     assert valves_for("unknown") == valves_for(CONTENT_LLM_REPLY)
+
+
+def test_double_polish_warning_only_inside_design():
+    assert should_warn_double_polish("design", True, True) is True
+    assert should_warn_double_polish("default", True, True) is False
+    assert should_warn_double_polish("clone", True, True) is False
+    assert should_warn_double_polish("design", False, True) is False
+    assert should_warn_double_polish("design", True, False) is False

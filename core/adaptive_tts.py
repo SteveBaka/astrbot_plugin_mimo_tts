@@ -42,8 +42,10 @@ CONTENT_TYPES = (
 
 # 内容类型 × 合成阀门适用矩阵。
 # 键：内容类型；值：(LLM 潤色, 導演注入, 唱歌編排, 模式路由, Markdown 清洗)
+# explicit_read 保留导演注入：/direct 后接 /mimo_say 是 README 既有用法，
+# 导演只改朗读表现、不改写用户原文，与「显式朗读不润色」不冲突。
 VALVE_MATRIX: dict[str, tuple[bool, bool, bool, bool, bool]] = {
-    CONTENT_EXPLICIT_READ: (False, False, False, True, True),
+    CONTENT_EXPLICIT_READ: (False, True, False, True, True),
     CONTENT_EXPLICIT_SING: (False, True, True, False, False),
     CONTENT_CREATIVE: (True, True, False, True, True),
     CONTENT_LLM_REPLY: (True, True, False, True, True),
@@ -53,6 +55,17 @@ VALVE_MATRIX: dict[str, tuple[bool, bool, bool, bool, bool]] = {
 def valves_for(content_type: str) -> tuple[bool, bool, bool, bool, bool]:
     """返回该内容类型的 (润色, 导演, 唱歌编排, 模式路由, Markdown 清洗)。"""
     return VALVE_MATRIX.get(content_type, VALVE_MATRIX[CONTENT_LLM_REPLY])
+
+
+def should_warn_double_polish(
+    tts_mode: str, optimize_text_preview: bool, voice_polish_enabled: bool
+) -> bool:
+    """官方 voicedesign 润色与 LLM 音色润色仅在设计模式会叠加。"""
+    return (
+        str(tts_mode).strip().lower() == "design"
+        and bool(optimize_text_preview)
+        and bool(voice_polish_enabled)
+    )
 
 
 # NL 语音朗读白名单（严格句首匹配，避免「我想念你」类误触）

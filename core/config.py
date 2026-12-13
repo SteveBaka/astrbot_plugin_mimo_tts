@@ -468,7 +468,8 @@ class ConfigManager:
         "creative_enabled": False,
         "creative_llm_provider": "",
         "creative_prompt": "",
-        "creative_max_chars": 600,
+        "creative_max_chars": 220,
+        "creative_inline_tags": True,
         "creative_cooldown": 30,
         "creative_timeout": 30,
         "tts_output_mode": "default",
@@ -519,6 +520,7 @@ class ConfigManager:
         "display_polished_text": False,
         "polish_llm_provider": "",
         "polish_prompt": POLISH_PROMPT_DEFAULT,
+        "polish_timeout": 8,
         "optimize_text_preview": False,
         # Clone settings
         "clone_enabled": True,
@@ -896,10 +898,15 @@ class ConfigManager:
     @property
     def creative_max_chars(self) -> int:
         try:
-            value = int(self._flat.get("creative_max_chars", 600))
+            value = int(self._flat.get("creative_max_chars", 220))
         except (ValueError, TypeError):
-            value = 600
+            value = 220
         return max(50, min(2000, value))
+
+    @property
+    def creative_inline_tags(self) -> bool:
+        """创作提示词直出 TTS 标签，跳过二次 LLM 润色。"""
+        return bool(self._flat.get("creative_inline_tags", True))
 
     @property
     def creative_cooldown(self) -> int:
@@ -1335,6 +1342,15 @@ class ConfigManager:
     @property
     def polish_prompt(self) -> str:
         return str(self._flat.get("polish_prompt", "") or "")
+
+    @property
+    def polish_timeout(self) -> int:
+        """润色 LLM 超时（秒，0=不限制）。超时降级为不润色直接合成。"""
+        try:
+            value = int(self._flat.get("polish_timeout", 8) or 0)
+        except (ValueError, TypeError):
+            value = 8
+        return max(0, value)
 
     @property
     def optimize_text_preview(self) -> bool:
