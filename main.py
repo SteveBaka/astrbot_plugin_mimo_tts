@@ -61,7 +61,7 @@ from .handlers.voice import (
     handle_ttsswitch,
     handle_voice,
     handle_voiceclone,
-    handle_voicegen,
+    handle_voicedesign,
     handle_voices,
 )
 from .tts.sing import polish_lyrics_with_llm
@@ -329,7 +329,7 @@ class MiMoTTSPlugin(Star):
 
     @filter.command("sing")
     async def cmd_sing(self, event: AstrMessageEvent):
-        """唱歌模式 /sing [-音色名] [-s 风格组] [-p 提示词] <歌词>，支持 (风格) 括号简写"""
+        """唱歌模式 /sing [-s 档案名|风格组] [-p 提示词] <歌词>，支持 (风格) 括号简写"""
         async for item in handle_sing(self, event):
             yield item
 
@@ -392,16 +392,16 @@ class MiMoTTSPlugin(Star):
         async for item in handle_ttsraw(self, event):
             yield item
 
-    @filter.command("tts_off")
+    @filter.command("ttsoff")
     @filter.permission_type(filter.PermissionType.ADMIN)
-    async def cmd_tts_off(self, event: AstrMessageEvent):
+    async def cmd_ttsoff(self, event: AstrMessageEvent):
         """关闭当前对话自动 TTS"""
         async for item in handle_tts_off(self, event):
             yield item
 
-    @filter.command("tts_on")
+    @filter.command("ttson")
     @filter.permission_type(filter.PermissionType.ADMIN)
-    async def cmd_tts_on(self, event: AstrMessageEvent):
+    async def cmd_ttson(self, event: AstrMessageEvent):
         """开启当前对话自动 TTS"""
         async for item in handle_tts_on(self, event):
             yield item
@@ -413,16 +413,16 @@ class MiMoTTSPlugin(Star):
         async for item in handle_text(self, event):
             yield item
 
-    @filter.command("tts_help")
+    @filter.command("ttshelp")
     @filter.permission_type(filter.PermissionType.ADMIN)
-    async def cmd_tts_help(self, event: AstrMessageEvent):
+    async def cmd_ttshelp(self, event: AstrMessageEvent):
         """快速查看常用 TTS 指令"""
         async for item in handle_tts_help(self, event):
             yield item
 
-    @filter.command("tts_restore")
+    @filter.command("ttsrestore")
     @filter.permission_type(filter.PermissionType.ADMIN)
-    async def cmd_tts_restore(self, event: AstrMessageEvent):
+    async def cmd_ttsrestore(self, event: AstrMessageEvent):
         """将当前对话配置恢复为插件默认设置"""
         async for item in handle_tts_restore(self, event):
             yield item
@@ -535,15 +535,15 @@ class MiMoTTSPlugin(Star):
     @filter.command("voiceclone")
     @filter.permission_type(filter.PermissionType.ADMIN)
     async def cmd_voiceclone(self, event: AstrMessageEvent):
-        """克隆音色 /voiceclone <音色名> 切换（创建/管理在 WebUI 音色管理）"""
+        """切换克隆风格档案 /voiceclone [档案名]（管理在 WebUI 音色管理）"""
         async for item in handle_voiceclone(self, event):
             yield item
 
-    @filter.command("voicegen")
+    @filter.command("voicedesign")
     @filter.permission_type(filter.PermissionType.ADMIN)
-    async def cmd_voicegen(self, event: AstrMessageEvent):
-        """设计音色 /voicegen <音色名> 切换（创建/管理在 WebUI 音色管理）"""
-        async for item in handle_voicegen(self, event):
+    async def cmd_voicedesign(self, event: AstrMessageEvent):
+        """切换设计风格档案 /voicedesign [档案名]（管理在 WebUI 音色管理）"""
+        async for item in handle_voicedesign(self, event):
             yield item
 
     @filter.command("ttsformat")

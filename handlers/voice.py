@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Voice management handlers: /voice, /voices, /ttsswitch, /voiceclone, /voicegen."""
+"""Voice management handlers: /voice, /voices, /ttsswitch, /voiceclone, /voicedesign."""
 
 from __future__ import annotations
 
@@ -8,7 +8,12 @@ from astrbot.api.event import AstrMessageEvent, MessageEventResult
 from ..core.constants import (
     MIMO_VOICE_LIST,
 )
-from ..core.voice_profile import voice_mode_allowed
+from ..core.voice_profile import (
+    find_profile_by_name_or_id,
+    list_profiles_for_mode,
+    profile_mode_allowed,
+    voice_mode_allowed,
+)
 
 
 async def handle_voice(plugin, event: AstrMessageEvent):
@@ -70,145 +75,155 @@ async def handle_ttsswitch(plugin, event: AstrMessageEvent):
 
 
 async def handle_voiceclone(plugin, event: AstrMessageEvent):
-    """/voiceclone [音色名|cancel <音色名>] — 克隆音色切换/列表/取消注册（创建在 WebUI）"""
+    """/voiceclone [档案名] — 列出或切换克隆风格档案（创建/管理在 WebUI 音色管理）"""
     try:
         arg = plugin._parse_cmd(event, "/voiceclone")
+        profiles = plugin.config.voice_profiles
         if not arg:
-            voices = [
+            clone_profiles = list_profiles_for_mode(profiles, "clone")
+            legacy_voices = [
                 v
                 for v in plugin._voice_manager.list_voices()
                 if v.get("model") == "voiceclone"
-                and voice_mode_allowed(
-                    plugin.config.voice_profiles, v.get("voice_id"), "clone"
-                )
+                and voice_mode_allowed(profiles, v.get("voice_id"), "clone")
             ]
             lines = [
-                "用法:",
-                "  /voiceclone <音色名>        — 切换到已注册的克隆音色",
-                "  /voiceclone cancel <音色名> — 取消注册某个克隆音色",
-                "",
-                "创建/修改克隆音色：WebUI 插件页 → 音色管理（风格档案 / 已配置音色卡片）",
+                "用法: /voiceclone <档案名或ID>",
+                "创建/编辑/删除风格档案请到 WebUI 插件页 → 音色管理。",
             ]
-            if voices:
-                lines.append("\n已注册的克隆音色:")
-                for v in voices:
+            if clone_profiles:
+                lines.append("\n可用克隆风格档案:")
+                for p in clone_profiles:
+                    label = p.get("name") or p["id"]
+                    suffix = f" ({p['id']})" if label != p["id"] else ""
+                    lines.append(f"  {label}{suffix}")
+            if legacy_voices:
+                lines.append("\n待迁移的旧版克隆音色（建议在 WebUI 音色管理一键迁移）:")
+                for v in legacy_voices:
                     lines.append(f"  {v['voice_id']}")
+            if not clone_profiles and not legacy_voices:
+                lines.append("\n暂无可用的克隆风格档案。")
             yield MessageEventResult().message("\n".join(lines))
             return
 
-        if arg.lower().startswith("cancel "):
-            vid = arg[7:].strip()
-            if not vid:
-                yield MessageEventResult().message("用法: /voiceclone cancel <音色名>")
-                return
-            info = plugin._voice_manager.get_voice(vid)
-            if not info or info.get("model") != "voiceclone":
-                yield MessageEventResult().message(f"[X] 未找到已注册的克隆音色: {vid}")
-                return
-            plugin._voice_manager.remove_voice(vid)
-            if str(plugin.config.clone_voice_id or "").strip() == vid:
-                plugin.config.set("clone_voice_id", "")
-            uid, _ = plugin._get_event_settings(event)
-            us = plugin._get_user_settings(uid)
-            if us.get("voice") == vid:
-                us["voice"] = plugin.config.default_voice or "mimo_default"
-                us["tts_mode"] = "default"
-                plugin._persist_current_state()
+        query = arg.strip()
+        prof = find_profile_by_name_or_id(profiles, query)
+        if prof is not None:
+            if not profile_mode_allowed(prof, "clone"):
                 yield MessageEventResult().message(
-                    f"[✓] 已取消注册克隆音色: {vid}\n"
-                    f"  当前音色已自动回退为: {us['voice']}，输出模式已切回「默认」"
+                    f"[X] 风格档案「{prof.get('name') or prof['id']}」未声明用于克隆模式，可在 WebUI 音色管理调整可用模式。"
                 )
-            else:
-                yield MessageEventResult().message(f"[✓] 已取消注册克隆音色: {vid}")
-            return
-
-        vid = arg.strip()
-        info = plugin._voice_manager.get_voice(vid)
-        if not info or info.get("model") != "voiceclone":
+                return
+            if not str(prof.get("clone_audio_path", "") or "").strip():
+                yield MessageEventResult().message(
+                    f"[X] 风格档案「{prof.get('name') or prof['id']}」尚未配置克隆参考音频，请到 WebUI 音色管理上传。"
+                )
+                return
+            uid, _ = plugin._get_event_settings(event)
+            uset = plugin._get_user_settings(uid)
+            uset["profile_id"] = prof["id"]
+            uset["tts_mode"] = "clone"
+            plugin._persist_current_state()
+            label = prof.get("name") or prof["id"]
             yield MessageEventResult().message(
-                f"[X] 未找到已注册的克隆音色: {vid}\n"
-                "创建克隆音色请到 WebUI 音色管理（风格档案 / 已配置音色卡片）"
+                f"[✓] 已切换克隆风格档案为: {label}\n  输出模式已自动切换为「克隆」，可直接使用 TTS"
             )
             return
-        uid, _ = plugin._get_event_settings(event)
-        uset = plugin._get_user_settings(uid)
-        uset["voice"] = vid
-        uset["tts_mode"] = "clone"
-        plugin._persist_current_state()
+
+        # 未迁移的旧版克隆音色兼容兜底
+        info = plugin._voice_manager.get_voice(query)
+        if info and info.get("model") == "voiceclone":
+            uid, _ = plugin._get_event_settings(event)
+            uset = plugin._get_user_settings(uid)
+            uset["profile_id"] = ""
+            uset["voice"] = query
+            uset["tts_mode"] = "clone"
+            plugin._persist_current_state()
+            yield MessageEventResult().message(
+                f"[✓] 已切换旧版克隆音色为: {query}\n"
+                "  输出模式已自动切换为「克隆」（建议到 WebUI 音色管理一键迁移为风格档案）"
+            )
+            return
+
         yield MessageEventResult().message(
-            f"[✓] 已切换当前音色为: {vid}\n  输出模式已自动切换为「克隆」，可直接使用 TTS"
+            f"[X] 未找到克隆风格档案: {query}\n"
+            "新增或管理风格档案请到 WebUI 插件页 → 音色管理。"
         )
     except Exception as e:
         yield MessageEventResult().message(f"! {e}")
 
 
-async def handle_voicegen(plugin, event: AstrMessageEvent):
-    """/voicegen [音色名|cancel <音色名>] — 设计音色切换/列表/取消注册（创建在 WebUI）"""
-    arg = plugin._parse_cmd(event, "/voicegen")
+async def handle_voicedesign(plugin, event: AstrMessageEvent):
+    """/voicedesign [档案名] — 列出或切换设计风格档案（创建/管理在 WebUI 音色管理）"""
+    arg = plugin._parse_cmd(event, "/voicedesign")
+    profiles = plugin.config.voice_profiles
     if not arg:
-        voices = [
+        design_profiles = list_profiles_for_mode(profiles, "design")
+        legacy_voices = [
             v
             for v in plugin._voice_manager.list_voices()
             if v.get("model") == "voicedesign"
-            and voice_mode_allowed(
-                plugin.config.voice_profiles, v.get("voice_id"), "design"
-            )
+            and voice_mode_allowed(profiles, v.get("voice_id"), "design")
         ]
         lines = [
-            "用法:",
-            "  /voicegen <音色名>        — 切换到已注册的设计音色",
-            "  /voicegen cancel <音色名> — 取消注册某个设计音色",
-            "",
-            "创建/修改设计音色：WebUI 插件页 → 音色管理（风格档案 / 已配置音色卡片）",
+            "用法: /voicedesign <档案名或ID>",
+            "创建/编辑/删除风格档案请到 WebUI 插件页 → 音色管理。",
         ]
-        if voices:
-            lines.append("\n已注册的设计音色:")
-            for v in voices:
+        if design_profiles:
+            lines.append("\n可用设计风格档案:")
+            for p in design_profiles:
+                label = p.get("name") or p["id"]
+                suffix = f" ({p['id']})" if label != p["id"] else ""
+                lines.append(f"  {label}{suffix}")
+        if legacy_voices:
+            lines.append("\n待迁移的旧版设计音色（建议在 WebUI 音色管理一键迁移）:")
+            for v in legacy_voices:
                 lines.append(f"  {v['voice_id']}")
+        if not design_profiles and not legacy_voices:
+            lines.append("\n暂无可用的设计风格档案。")
         yield MessageEventResult().message("\n".join(lines))
         return
 
-    # /voicegen cancel <音色名> — 取消注册设计音色（当前音色自动回退）
-    if arg.lower().startswith("cancel "):
-        vid = arg[7:].strip()
-        if not vid:
-            yield MessageEventResult().message("用法: /voicegen cancel <音色名>")
-            return
-        info = plugin._voice_manager.get_voice(vid)
-        if not info or info.get("model") != "voicedesign":
-            yield MessageEventResult().message(f"[X] 未找到已注册的设计音色: {vid}")
-            return
-        plugin._voice_manager.remove_voice(vid)
-        if str(plugin.config.design_voice_id or "").strip() == vid:
-            plugin.config.design_voice_id = ""
-        uid, _ = plugin._get_event_settings(event)
-        us = plugin._get_user_settings(uid)
-        if us.get("voice") == vid:
-            us["voice"] = plugin.config.default_voice or "mimo_default"
-            us["tts_mode"] = "default"
-            plugin._persist_current_state()
+    query = arg.strip()
+    prof = find_profile_by_name_or_id(profiles, query)
+    if prof is not None:
+        if not profile_mode_allowed(prof, "design"):
             yield MessageEventResult().message(
-                f"[✓] 已取消注册设计音色: {vid}\n"
-                f"  当前音色已自动回退为: {us['voice']}，输出模式已切回「默认」"
+                f"[X] 风格档案「{prof.get('name') or prof['id']}」未声明用于设计模式，可在 WebUI 音色管理调整可用模式。"
             )
-        else:
-            yield MessageEventResult().message(f"[✓] 已取消注册设计音色: {vid}")
-        return
-
-    # /voicegen <音色名> — 切换到已注册的设计音色
-    vid = arg.strip()
-    info = plugin._voice_manager.get_voice(vid)
-    if not info or info.get("model") != "voicedesign":
+            return
+        if not str(prof.get("design_description", "") or "").strip():
+            yield MessageEventResult().message(
+                f"[X] 风格档案「{prof.get('name') or prof['id']}」尚未填写音色描述，请到 WebUI 音色管理补充。"
+            )
+            return
+        uid, _ = plugin._get_event_settings(event)
+        uset = plugin._get_user_settings(uid)
+        uset["profile_id"] = prof["id"]
+        uset["tts_mode"] = "design"
+        plugin._persist_current_state()
+        label = prof.get("name") or prof["id"]
         yield MessageEventResult().message(
-            f"[X] 未找到已注册的设计音色: {vid}\n"
-            "创建设计音色请到 WebUI 音色管理（风格档案 / 已配置音色卡片）"
+            f"[✓] 已切换设计风格档案为: {label}\n  输出模式已自动切换为「设计」，可直接使用 TTS"
         )
         return
-    uid, _ = plugin._get_event_settings(event)
-    uset = plugin._get_user_settings(uid)
-    uset["voice"] = vid
-    uset["tts_mode"] = "design"
-    plugin._persist_current_state()
+
+    # 未迁移的旧版设计音色兼容兜底
+    info = plugin._voice_manager.get_voice(query)
+    if info and info.get("model") == "voicedesign":
+        uid, _ = plugin._get_event_settings(event)
+        uset = plugin._get_user_settings(uid)
+        uset["profile_id"] = ""
+        uset["voice"] = query
+        uset["tts_mode"] = "design"
+        plugin._persist_current_state()
+        yield MessageEventResult().message(
+            f"[✓] 已切换旧版设计音色为: {query}\n"
+            "  输出模式已自动切换为「设计」（建议到 WebUI 音色管理一键迁移为风格档案）"
+        )
+        return
+
     yield MessageEventResult().message(
-        f"[✓] 已切换当前音色为: {vid}\n  输出模式已自动切换为「设计」，可直接使用 TTS"
+        f"[X] 未找到设计风格档案: {query}\n"
+        "新增或管理风格档案请到 WebUI 插件页 → 音色管理。"
     )

@@ -200,7 +200,7 @@ class TTSSynthesizer:
                 return desc
             # 条目存在但描述为空 = 显式清空 → 回退全局
             return self._config.design_voice_description.strip()
-        # 惰性迁移：注册表旧描述（/voicegen 写入）→ 池
+        # 惰性迁移：注册表旧描述（/voicedesign 写入）→ 池
         current_voice_info = self._voice_manager.get_voice(current_voice) or {}
         if str(current_voice_info.get("model", "")).lower() == "voicedesign":
             legacy = str(current_voice_info.get("description", "") or "").strip()
@@ -300,7 +300,7 @@ class TTSSynthesizer:
             if description:
                 return "", self._config.design_model, "design", None
             raise RuntimeError(
-                f"当前音色 {current_voice} 是设计音色，但缺少可用描述文本。请重新执行 /voicegen {current_voice} <描述>。"
+                f"当前音色 {current_voice} 是设计音色，但缺少可用描述文本。请重新执行 /voicedesign {current_voice} <描述>。"
             )
 
         return current_voice, None, mode, None
