@@ -31,6 +31,7 @@ VOICE_PROFILE_FIELDS: tuple[str, ...] = (
     "design_description",
     "clone_style_prompt",
     "clone_audio_tags",
+    "clone_audio_path",
 )
 
 # 空值语义：这些值视为「不覆盖」，留给会话/全局决定。
@@ -123,6 +124,8 @@ def normalize_voice_profile(entry: Any) -> Optional[dict]:
             :800
         ],
         "clone_audio_tags": str(entry.get("clone_audio_tags", "") or "").strip()[:200],
+        "clone_audio_path": str(entry.get("clone_audio_path", "") or "").strip()[:500],
+        "avatar": str(entry.get("avatar", "") or "").strip()[:500],
         "sing_style": str(entry.get("sing_style", "") or "").strip()[:20],
         "tts_mode": str(entry.get("tts_mode", "") or "").strip()[:16],
         "source_persona_id": str(entry.get("source_persona_id", "") or "").strip()[:64],
@@ -168,6 +171,38 @@ def find_voice_profile(profiles: list[dict], profile_id: str) -> Optional[dict]:
         if p.get("id") == profile_id:
             return p
     return None
+
+
+def find_profile_by_name_or_id(profiles: list[dict], query: str) -> Optional[dict]:
+    """按 id 优先、其次按 name 精确匹配档案，供聊天指令切换使用。"""
+    q = str(query or "").strip()
+    if not q:
+        return None
+    for p in profiles:
+        if str(p.get("id", "") or "").strip() == q:
+            return p
+    for p in profiles:
+        if str(p.get("name", "") or "").strip() == q:
+            return p
+    return None
+
+
+def list_profiles_for_mode(profiles: list[dict], mode: str) -> list[dict]:
+    """筛选可在指定输出模式下直接使用的风格档案。"""
+    target = str(mode or "").strip().lower()
+    out: list[dict] = []
+    for p in profiles or []:
+        if not isinstance(p, dict) or not profile_mode_allowed(p, target):
+            continue
+        if target == "clone":
+            if str(p.get("clone_audio_path", "") or "").strip():
+                out.append(p)
+        elif target == "design":
+            if str(p.get("design_description", "") or "").strip():
+                out.append(p)
+        else:
+            out.append(p)
+    return out
 
 
 def profile_overrides(profile: Optional[dict]) -> dict:

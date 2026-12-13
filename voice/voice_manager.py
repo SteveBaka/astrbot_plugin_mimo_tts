@@ -254,3 +254,9 @@ class VoiceManager:
             logger.info("Voice removed: %s", voice_id)
             return True
         return False
+
+    def clear_registry(self) -> None:
+        """清空旧自定义音色注册表（迁移完成后调用，不删除物理音频和头像文件）。"""
+        self._voices.clear()
+        self._save_registry()
+        logger.info("Voice registry cleared after migration")

@@ -669,6 +669,20 @@ class ConfigManager:
             legacy_changed = True
         self._design_voice_id: str = str(legacy_design_id or "").strip()
 
+        # 旧版 clone_settings/design_settings 里的模型字段收拢到 api_settings
+        if isinstance(raw_cfg.get("api_settings"), dict):
+            api_sec = raw_cfg["api_settings"]
+            for legacy_sec, mkey in (
+                ("clone_settings", "clone_model"),
+                ("design_settings", "design_model"),
+            ):
+                sec = raw_cfg.get(legacy_sec)
+                if isinstance(sec, dict) and mkey in sec:
+                    val = sec.pop(mkey, None)
+                    if mkey not in api_sec and val is not None:
+                        api_sec[mkey] = val
+                    legacy_changed = True
+
         # Store the raw (possibly nested) config for persistence
         self._cfg: dict = raw_cfg
 
@@ -681,6 +695,10 @@ class ConfigManager:
         for key, default_val in self._SCHEMA_DEFAULTS.items():
             if key not in self._flat:
                 self._flat[key] = copy.deepcopy(default_val)
+
+        if isinstance(self._cfg.get("api_settings"), dict):
+            self._key_to_path.setdefault("clone_model", ("api_settings", "clone_model"))
+            self._key_to_path.setdefault("design_model", ("api_settings", "design_model"))
 
         # adaptive_triggers 旧字符串（过渡版本）→ list，避免 Dashboard 多选控件拿到错误类型
         raw_triggers = self._flat.get("adaptive_triggers")

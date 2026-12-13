@@ -89,6 +89,8 @@ async def api_tts_synthesize(plugin):
         "design_description",
         "clone_style_prompt",
         "clone_audio_tags",
+        "clone_audio_path",
+        "profile_id",
         "style_hint",
         "director_sticky",
         "director_pending",
@@ -141,6 +143,64 @@ async def api_tts_synthesize(plugin):
         return jsonify({"error": str(e)}), 500
 
 
+def _encode_avatar_data_url(avatar_path: str) -> tuple[str, str]:
+    """把本地头像文件转成 data URL，供卡片与编辑浮层直接渲染。"""
+    raw = str(avatar_path or "").strip()
+    if not raw:
+        return "", ""
+    p = Path(raw)
+    if not p.exists() or not p.is_file():
+        return "", ""
+    try:
+        suffix = p.suffix.lower().lstrip(".")
+        mime = {
+            "png": "image/png",
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "webp": "image/webp",
+        }.get(suffix, "image/png")
+        b64 = base64.b64encode(p.read_bytes()).decode()
+        return f"data:{mime};base64,{b64}", p.name
+    except OSError:
+        return "", ""
+
+
+def _cleanup_orphan_avatar(plugin, avatar_path: str) -> None:
+    """删除 _data_dir/avatars/ 下已不再被任何档案或旧音色引用的头像文件。"""
+    raw = str(avatar_path or "").strip()
+    if not raw:
+        return
+    p = Path(raw)
+    if p.parent.name != "avatars":
+        return
+    try:
+        target = str(p.resolve())
+    except OSError:
+        target = raw
+    for prof in plugin.config.voice_profiles:
+        other = str(prof.get("avatar", "") or "").strip()
+        if other:
+            try:
+                if str(Path(other).resolve()) == target:
+                    return
+            except OSError:
+                if other == raw:
+                    return
+    for v in plugin._voice_manager.list_voices():
+        other = str(v.get("avatar", "") or "").strip()
+        if other:
+            try:
+                if str(Path(other).resolve()) == target:
+                    return
+            except OSError:
+                if other == raw:
+                    return
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 async def api_list_voices(plugin):
     from quart import jsonify
 
@@ -175,23 +235,10 @@ async def api_list_voices(plugin):
             entry["has_audio"] = bool(audio_path)
             entry["audio_path"] = audio_path
             entry["audio_filename"] = Path(audio_path).name if audio_path else ""
-        avatar_path = str(v.get("avatar", "") or "")
-        if avatar_path and Path(avatar_path).exists():
-            try:
-                suffix = Path(avatar_path).suffix.lower().lstrip(".")
-                mime = {
-                    "png": "image/png",
-                    "jpg": "image/jpeg",
-                    "jpeg": "image/jpeg",
-                    "webp": "image/webp",
-                }.get(suffix, "image/png")
-                entry["avatar_b64"] = (
-                    f"data:{mime};base64,"
-                    f"{base64.b64encode(Path(avatar_path).read_bytes()).decode()}"
-                )
-                entry["avatar_filename"] = Path(avatar_path).name
-            except OSError:
-                pass
+        avatar_b64, avatar_name = _encode_avatar_data_url(str(v.get("avatar", "") or ""))
+        if avatar_b64:
+            entry["avatar_b64"] = avatar_b64
+            entry["avatar_filename"] = avatar_name
         custom.append(entry)
     return jsonify(
         {
@@ -333,6 +380,17 @@ async def api_clone_audio_files(plugin):
         path = plugin._voice_manager.get_clone_audio_path(v.get("voice_id", ""))
         if path:
             used[str(Path(path).resolve())] = str(v.get("voice_id", ""))
+    for prof in plugin.config.voice_profiles:
+        raw_path = str(prof.get("clone_audio_path", "") or "").strip()
+        if not raw_path:
+            continue
+        try:
+            key = str(Path(raw_path).resolve())
+        except OSError:
+            continue
+        label = str(prof.get("name") or prof.get("id") or "")
+        if label:
+            used[key] = label
 
     files = []
     seen: set[str] = set()
@@ -839,10 +897,16 @@ async def api_list_providers(plugin):
             }
         )
     providers.sort(key=lambda item: item["id"])
+    fallback_model = ""
+    try:
+        fallback_model = str(await plugin.context.get_current_chat_provider_id("") or "").strip()
+    except Exception:
+        fallback_model = ""
     return jsonify(
         {
             "providers": providers,
             "default": str(plugin.config.persona_llm_provider or "").strip(),
+            "fallback_model": fallback_model,
         }
     )
 
@@ -887,18 +951,40 @@ async def api_session_persona(plugin):
 async def api_list_profiles(plugin):
     """风格档案列表。
 
-    附带 ``usage``：引用该档案的会话数，供前端显示「引用 N 个会话」。
-    统计来自用户会话设置里的 ``profile_id``，不额外落库。
+    附带 ``usage``、头像 data URL 与克隆参考音频文件名，供前端卡片墙直接渲染。
     """
     from quart import jsonify
 
     from .core.voice_profile import count_profile_usage
 
     usage = count_profile_usage(plugin.user_state.user_settings)
-    profiles = [
-        {**p, "usage": usage.get(str(p.get("id", "") or ""), 0)}
-        for p in plugin.config.voice_profiles
-    ]
+    profiles = []
+    for p in plugin.config.voice_profiles:
+        item = {**p, "usage": usage.get(str(p.get("id", "") or ""), 0)}
+        avatar_path = str(p.get("avatar", "") or "").strip()
+        if not avatar_path and p.get("voice"):
+            legacy = plugin._voice_manager.get_voice(str(p.get("voice"))) or {}
+            avatar_path = str(legacy.get("avatar", "") or "").strip()
+        avatar_b64, avatar_name = _encode_avatar_data_url(avatar_path)
+        if avatar_b64:
+            item["avatar_b64"] = avatar_b64
+            item["avatar_filename"] = avatar_name
+
+        audio_path = str(p.get("clone_audio_path", "") or "").strip()
+        if audio_path:
+            audio_obj = Path(audio_path)
+            exists = audio_obj.exists() and audio_obj.is_file()
+            if not exists:
+                fallback = plugin._data_dir / "clone" / audio_obj.name
+                if fallback.exists() and fallback.is_file():
+                    exists = True
+                    audio_obj = fallback
+            item["has_clone_audio"] = exists
+            item["clone_audio_filename"] = audio_obj.name
+        else:
+            item["has_clone_audio"] = False
+            item["clone_audio_filename"] = ""
+        profiles.append(item)
     return jsonify({"profiles": profiles})
 
 
@@ -910,6 +996,15 @@ async def api_save_profile(plugin):
     entry = body.get("profile") or {}
     if not isinstance(entry, dict) or not entry:
         return jsonify({"error": "缺少 profile 对象"}), 400
+    raw_clone_path = str(entry.get("clone_audio_path", "") or "").strip()
+    if raw_clone_path:
+        synth = getattr(plugin, "_synth", None)
+        if synth is not None:
+            try:
+                resolved = synth.resolve_clone_audio_path(raw_clone_path)
+                entry = {**entry, "clone_audio_path": str(resolved)}
+            except PermissionError as exc:
+                return jsonify({"error": str(exc)}), 403
     if not plugin.config.upsert_voice_profile(entry):
         return jsonify({"error": "档案无效：缺少 id 或字段非法"}), 400
     return jsonify({"status": "ok", "profiles": plugin.config.voice_profiles})
@@ -921,9 +1016,148 @@ async def api_delete_profile(plugin):
 
     body = await request.json or {}
     profile_id = str(body.get("profile_id", "") or "")
+    existing = plugin.config.get_voice_profile(profile_id)
     if not plugin.config.remove_voice_profile(profile_id):
         return jsonify({"error": f"未找到档案: {profile_id}"}), 404
+    if existing and existing.get("avatar"):
+        _cleanup_orphan_avatar(plugin, str(existing.get("avatar", "")))
     return jsonify({"status": "ok"})
+
+
+async def api_profile_avatar(plugin):
+    """上传或移除风格档案的人物头像（png/jpg/webp ≤ 3MB）。"""
+    import time as _time
+
+    from quart import jsonify, request
+
+    body = await request.json or {}
+    profile_id = str(body.get("profile_id", "") or "").strip()
+    existing = plugin.config.get_voice_profile(profile_id) if profile_id else None
+
+    if body.get("remove"):
+        old_path = str((existing or {}).get("avatar", "") or body.get("avatar_path", "") or "")
+        if existing is not None:
+            plugin.config.upsert_voice_profile({**existing, "avatar": ""})
+        if old_path:
+            _cleanup_orphan_avatar(plugin, old_path)
+        return jsonify({"status": "ok", "removed": True})
+
+    file_b64 = str(body.get("file_b64", "") or "").strip()
+    if not file_b64:
+        return jsonify({"error": "缺少图片数据"}), 400
+    if len(file_b64) > 4 * 1024 * 1024:
+        return jsonify({"error": "图片过大（最大约 3MB）"}), 400
+    filename = str(body.get("filename", "avatar.png") or "avatar.png")
+    suffix = Path(filename).suffix.lower()
+    if suffix not in (".png", ".jpg", ".jpeg", ".webp"):
+        return jsonify({"error": "仅支持 png/jpg/webp 图片"}), 400
+    try:
+        img_bytes = base64.b64decode(file_b64)
+    except Exception:
+        return jsonify({"error": "图片数据 Base64 解码失败"}), 400
+
+    safe_stem = _re.sub(
+        r"[^a-zA-Z0-9_\-\u4e00-\u9fff]", "", profile_id or ""
+    ) or f"profile_{int(_time.time() * 1000)}"
+    avatar_dir = plugin._data_dir / "avatars"
+    avatar_dir.mkdir(parents=True, exist_ok=True)
+    save_path = (avatar_dir / f"{safe_stem}{suffix}").resolve()
+    save_path.write_bytes(img_bytes)
+
+    old_path = str((existing or {}).get("avatar", "") or "")
+    if existing is not None:
+        plugin.config.upsert_voice_profile({**existing, "avatar": str(save_path)})
+        if old_path and old_path != str(save_path):
+            _cleanup_orphan_avatar(plugin, old_path)
+
+    avatar_b64, avatar_name = _encode_avatar_data_url(str(save_path))
+    return jsonify(
+        {
+            "status": "ok",
+            "avatar_path": str(save_path),
+            "avatar_filename": avatar_name,
+            "avatar_b64": avatar_b64,
+        }
+    )
+
+
+async def api_profile_clone_audio(plugin):
+    """上传或校验风格档案的克隆参考音频，落盘 _data_dir/clone/。"""
+    import time as _time
+
+    from quart import jsonify, request
+
+    body = await request.json or {}
+    profile_id = str(body.get("profile_id", "") or "").strip()
+    existing = plugin.config.get_voice_profile(profile_id) if profile_id else None
+    file_b64 = str(body.get("file_b64", "") or "").strip()
+    raw_audio_path = str(body.get("audio_path", "") or "").strip()
+
+    if file_b64:
+        filename = str(body.get("filename", "audio.wav") or "audio.wav")
+        if len(file_b64) > 20 * 1024 * 1024:
+            return jsonify({"error": "文件过大（最大约 15MB）"}), 400
+        suffix = Path(filename).suffix.lower()
+        if suffix not in (".mp3", ".wav"):
+            return jsonify({"error": "仅支持 mp3/wav 格式"}), 400
+        try:
+            audio_bytes = base64.b64decode(file_b64)
+        except Exception:
+            return jsonify({"error": "音频数据 Base64 解码失败"}), 400
+        stem_hint = str(body.get("stem", "") or profile_id or Path(filename).stem)
+        safe_stem = _re.sub(r"[^a-zA-Z0-9_\-\u4e00-\u9fff]", "", stem_hint)[:40]
+        if not safe_stem:
+            safe_stem = f"clone_{int(_time.time() * 1000)}"
+        clone_dir = plugin._data_dir / "clone"
+        clone_dir.mkdir(parents=True, exist_ok=True)
+        save_path = (clone_dir / f"{safe_stem}{suffix}").resolve()
+        save_path.write_bytes(audio_bytes)
+        final_path = str(save_path)
+    elif raw_audio_path:
+        synth = getattr(plugin, "_synth", None)
+        if synth is not None:
+            try:
+                resolved = synth.resolve_clone_audio_path(raw_audio_path)
+            except PermissionError as exc:
+                return jsonify({"error": str(exc)}), 403
+        else:
+            resolved = Path(raw_audio_path)
+        if not resolved.exists() or not resolved.is_file():
+            return jsonify({"error": f"参考音频文件不存在: {raw_audio_path}"}), 400
+        if resolved.suffix.lower() not in (".mp3", ".wav"):
+            return jsonify({"error": "仅支持 mp3/wav 格式"}), 400
+        final_path = str(resolved)
+    else:
+        return jsonify({"error": "请上传音频文件或选择已有音频"}), 400
+
+    if existing is not None:
+        plugin.config.upsert_voice_profile({**existing, "clone_audio_path": final_path})
+    return jsonify(
+        {
+            "status": "ok",
+            "audio_path": final_path,
+            "audio_filename": Path(final_path).name,
+        }
+    )
+
+
+async def api_profile_migration_status(plugin):
+    """检测是否存在尚未迁移的旧版自定义音色与风格池。"""
+    from quart import jsonify
+
+    from .core.profile_migration import inspect_legacy_voices
+
+    return jsonify(inspect_legacy_voices(plugin))
+
+
+async def api_profile_migrate(plugin):
+    """一键将旧版自定义音色与风格池迁移为风格档案。"""
+    from quart import jsonify
+
+    from .core.profile_migration import migrate_legacy_to_profiles
+
+    result = migrate_legacy_to_profiles(plugin)
+    return jsonify({**result, "profiles": plugin.config.voice_profiles})
 
 
 async def api_director_scenes(plugin):
@@ -1246,6 +1480,10 @@ def register_web_apis(context, plugin) -> None:
         ("profiles", api_list_profiles, ["GET"], "风格档案列表"),
         ("profiles/save", api_save_profile, ["POST"], "保存风格档案"),
         ("profiles/delete", api_delete_profile, ["POST"], "删除风格档案"),
+        ("profiles/avatar", api_profile_avatar, ["POST"], "上传/移除风格档案人物头像"),
+        ("profiles/clone-audio", api_profile_clone_audio, ["POST"], "上传/校验风格档案克隆参考音频"),
+        ("profiles/migration", api_profile_migration_status, ["GET"], "检测待迁移的旧版自定义音色"),
+        ("profiles/migrate", api_profile_migrate, ["POST"], "将旧版自定义音色迁移为风格档案"),
         ("sessions", api_list_sessions, ["GET"], "获取会话配置列表"),
         ("sessions/update", api_update_session, ["POST"], "更新会话配置"),
         ("sessions/delete", api_delete_session, ["POST"], "删除会话配置"),
