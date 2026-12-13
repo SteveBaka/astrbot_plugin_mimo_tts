@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const { createApp, ref, reactive, computed, watch, onMounted, nextTick, h } = Vue;
+  const { createApp, ref, reactive, computed, watch, onMounted, onUnmounted, nextTick, h } = Vue;
   const { createRouter, createWebHashHistory } = VueRouter;
 
   // ── Global Toast System ──
@@ -162,11 +162,16 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       fields: [
         { key: 'api_key', label: 'MiMO API Key', type: 'password', hint: '从 MiMO 开放平台获取' },
         { key: 'api_base_url', label: 'API Base URL', type: 'text', hint: '默认 https://api.xiaomimimo.com/v1' },
-        { key: 'model', label: '默认模型', type: 'text', hint: '当前仅支持 mimo-v2.5-tts' }
+        { key: 'model', label: '默认模型', type: 'text', hint: '当前仅支持 mimo-v2.5-tts' },
+        { key: 'clone_model', label: '克隆模型', type: 'text', hint: '当前仅支持 mimo-v2.5-tts-voiceclone' },
+        { key: 'design_model', label: '设计模型', type: 'text', hint: '当前仅支持 mimo-v2.5-tts-voicedesign' }
       ]
     },
     {
       title: '音色设置', ic: 'microphone',
+      desc: '此处仅设置默认预置音色与兜底模式；声音克隆、声音设计与风格档案请移步至 Voice Studio「音色与风格档案」页进行配置。',
+      linkTo: '/voices',
+      linkText: '前往音色与风格档案 →',
       fields: [
         { key: 'default_voice', label: '默认音色', type: 'select', options: ['mimo_default', '冰糖', '茉莉', '苏打', '白桦', 'Mia', 'Chloe', 'Milo', 'Dean'] },
         { key: 'tts_output_mode', label: 'TTS 输出模式', type: 'select', options: ['default', 'design', 'clone'] }
@@ -176,7 +181,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       title: '唱歌优化', ic: 'microphone',
       fields: [
         { key: 'sing_styles', label: '唱歌风格库', type: 'json', hint: '†† 最外层必须有 [ ]，多组用逗号分隔（缺括号/全角引号自动修复）。每项 name/style/tags（演绎词，走 user 通道）/style_tags（风格标签词，注入 (唱歌 词…) 开头标签，支持自定义词）/voice/speed/pitch，后五项可省，pitch 整数半音' },
-        { key: 'sing_voice', label: '唱歌默认音色', type: 'text', hint: '预置音色名或风格库组名（自动用该组绑定 voice）；留空用当前音色' },
         { key: 'sing_lyrics_polish', label: '歌词 LLM 润色', type: 'bool', hint: '唱歌前调用 LLM 注入演唱标签（如 [气声]）；关闭时零影响' },
         { key: 'sing_polish_llm_provider', label: '唱歌润色 Provider', type: 'text', hint: '留空回退通用润色 Provider，再空用当前对话模型；建议轻量快速模型' },
         { key: 'sing_style_source', label: '风格注入源', type: 'select', options: ['prompt', 'tag', 'off'], hint: 'prompt=user 自然语言描述（默认，实测正常唱歌）；tag=风格标签收集（已收窄：实测唱歌不识别 (唱歌 词…)，仅收集不注入）；off=仅 (唱歌)' },
@@ -258,25 +262,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         { key: 'polish_llm_provider', label: '润色 LLM Provider', type: 'text', hint: '留空使用当前对话模型。建议选择轻量快速的模型以减少延迟' },
         { key: 'polish_prompt', label: '润色提示词', type: 'textarea', hint: '{text} 为原文占位符；留空用内置模板（已对齐 MiMO 官方标签词表）' },
         { key: 'optimize_text_preview', label: '官方智能润色', type: 'bool', hint: 'voicedesign 官方参数（仅设计模式生效），服务端润色省 LLM 调用；与 LLM 润色建议二选一' }
-      ]
-    },
-    {
-      title: '声音克隆', ic: 'copy',
-      fields: [
-        { key: 'clone_model', label: '克隆模型', type: 'text' },
-        { key: 'clone_voice_id', label: '克隆音色 ID', type: 'text' },
-        { key: 'clone_style_prompt', label: '克隆风格控制', type: 'text' },
-        { key: 'clone_audio_tags', label: '克隆音频标签', type: 'text' },
-        { key: 'clone_style_pool', label: '克隆音色风格控制池', type: 'json', hint: 'JSON 数组。每项 name（克隆音色 ID，与 /voiceclone 登记一致）/ style（风格控制）/ audio_tags（音频标签）；留空字段回退上方全局值' }
-      ]
-    },
-    {
-      title: '声音设计', ic: 'palette',
-      fields: [
-        { key: 'design_model', label: '设计模型', type: 'text' },
-        { key: 'design_voice_description', label: '设计音色描述', type: 'textarea', hint: '可填 style_examples 分类名精确引用（如 温柔甜美，自动补全词表提示+示例），或自由描述（官方词自动匹配示例池）' },
-        { key: 'style_examples', label: '风格示例池', type: 'json', hint: '†† JSON 数组。每项 name/words/examples；design/clone 风格词命中时自动并入画面感例句' },
-        { key: 'design_style_pool', label: '设计音色风格控制池', type: 'json', hint: '†† JSON 数组。每项 name（设计音色 ID）/ description（可填示例池分类名）；留空用全局描述' }
       ]
     },
     {
@@ -1001,348 +986,141 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
 
   const VoicesPage = {
     setup() {
-      const registeredVoices = ref([]);
-      const loading = ref(false);
-      const clonePool = ref({ global: { style_prompt: '', audio_tags: '' }, voices: [] });
-      const loadingPool = ref(false);
-      const designPool = ref({ global: { description: '' }, voices: [] });
-      const loadingDesignPool = ref(false);
-      const deleteConfirmId = ref('');
-      // 卡片展开编辑 + 试听 + JSON 预览面板
-      const expandedId = ref('');
-      const previewingId = ref('');
-      const poolJsonView = ref('');
-      const poolJsonDraft = ref('');
-      const poolJsonBusy = ref(false);
-      const poolReplaceConfirm = ref(false);
-      const clonePoolRaw = ref([]);
-      const clonePoolUnregistered = ref([]);
-      const designPoolRaw = ref([]);
-      const designPoolUnregistered = ref([]);
-      const cloneEditFiles = reactive({});
-      const cloneEditPaths = reactive({});
-      // 风格档案（v2.6.0）：引用式，多会话共用、改动同步
+      const BUILTIN_VOICES = [
+        { id: 'mimo_default', label: 'mimo_default（默认）' },
+        { id: '冰糖', label: '冰糖' },
+        { id: '茉莉', label: '茉莉' },
+        { id: '苏打', label: '苏打' },
+        { id: '白桦', label: '白桦' },
+        { id: 'Mia', label: 'Mia' },
+        { id: 'Chloe', label: 'Chloe' },
+        { id: 'Milo', label: 'Milo' },
+        { id: 'Dean', label: 'Dean' }
+      ];
+
+      // 风格档案：单轨资产，包含预置音色/克隆参考音频/设计描述/人物头像
       const profiles = ref([]);
       const profileLoading = ref(false);
       const editingProfileId = ref('');
       const profileDeleteId = ref('');
+      const previewingId = ref('');
+      const modeFilter = ref('all');
+      const justSavedId = ref('');
+      let _savedTimer = null;
+
+      // 旧版本升级迁移检测与执行状态
+      const migration = ref({
+        needed: false,
+        clone_count: 0,
+        design_count: 0,
+        pool_only_count: 0,
+        session_count: 0,
+        items: []
+      });
+      const migrating = ref(false);
+      const migrationExpanded = ref(false);
+
       const profileForm = reactive({
         id: '', name: '', style_hint: '', design_description: '', preview_text: '',
         voice: '', emotion: '', speed: '', pitch: '',
-        clone_style_prompt: '', clone_audio_tags: '', tts_mode: '',
-        source_persona_id: '', notes: '', modes: []
+        clone_style_prompt: '', clone_audio_tags: '', clone_audio_path: '',
+        clone_audio_filename: '', has_clone_audio: false,
+        avatar: '', avatar_b64: '', avatar_filename: '',
+        sing_style: '',
+        tts_mode: '', source_persona_id: '', notes: '', modes: []
       });
-      // 人格助手：点按钮 → 生成 → 改 → 保存
+
+      // 人格助手（嵌入档案编辑弹窗）
       const personas = ref([]);
       const personaPick = ref('');
       const compiling = ref(false);
-      // 可选模型：留空 = 跟随插件配置 / 会话当前模型
+      const personaAssistOpen = ref(false);
       const providers = ref([]);
       const providerPick = ref('');
+      const providerDefault = ref('');
+      const providerFallback = ref('');
       const polishing = ref(false);
-      // 档案编辑器里的克隆参考音频：替换 / 选已有文件 / 直接创建新音色
+
+      const defaultProviderLabel = computed(() => {
+        if (providerDefault.value) return `跟随插件配置（${providerDefault.value}）`;
+        if (providerFallback.value) return `AstrBot 默认模型（${providerFallback.value}）`;
+        return 'AstrBot 默认对话模型';
+      });
+
+      // 档案编辑器辅助状态（参考音频、头像、参数折叠、自然语言填入）
       const profileCloneFile = ref(null);
       const profileCloneBusy = ref(false);
-      const profileNewCloneId = ref('');
       const profilePickPath = ref('');
       const profileAudioFiles = ref([]);
-      // 档案编辑器里创建设计音色（用本档案「音色描述」建，建完自动绑定）
-      const profileNewDesignId = ref('');
-      const profileDesignBusy = ref(false);
-      // 卡片头像上传暂存：voiceId -> File
-      const avatarEditFiles = reactive({});
-      // 档案表单分区状态（v2.7.0 音色页重构）
+      const avatarBusy = ref(false);
       const profileAdvanced = ref(false);
       const freeformOpen = ref(false);
       const freeformText = ref('');
       const freeformBusy = ref(false);
-      // 强制输出模式：勾上才写 tts_mode，否则跟随会话
       const profileLockMode = ref(false);
 
-      async function loadVoices() {
-        loading.value = true;
-        const res = await apiGet('voices');
-        if (res) {
-          registeredVoices.value = res.registered || [];
-        }
-        loading.value = false;
+      function modeLabel(mode) {
+        return ({ default: '默认', clone: '克隆', design: '设计', sing: '唱歌' })[mode] || mode;
       }
 
-      // 卡片头像：上传 / 移除（无头像时卡片留空位）
-      function onCardAvatarChange(vid, e) {
-        const f = (e.target.files && e.target.files[0]) || null;
-        if (f) avatarEditFiles[vid] = f;
-        else delete avatarEditFiles[vid];
+      function modeBadgeClass(mode) {
+        return ({ default: 'default', clone: 'clone', design: 'design', sing: 'sing' })[mode] || 'default';
       }
 
-      async function uploadVoiceAvatar(v) {
-        const file = avatarEditFiles[v.id];
-        if (!file) {
-          showError('先选择一张头像图片');
-          return;
-        }
-        try {
-          const b64 = await fileToBase64(file);
-          const res = await apiPost('voices/avatar', {
-            voice_id: v.id,
-            file_b64: b64,
-            filename: file.name || 'avatar.png'
-          });
-          if (!res || res.error) {
-            showError((res && res.error) || '头像上传失败');
-            return;
-          }
-          delete avatarEditFiles[v.id];
-          showSuccess('头像已更新');
-          loadVoices();
-        } catch (e) {
-          showError('图片读取失败：' + (e.message || e));
-        }
+      function profileCardBadges(p) {
+        if (Array.isArray(p.modes) && p.modes.length) return p.modes;
+        const inferred = [];
+        if ((p.clone_audio_path || '').trim() || (p.clone_style_prompt || '').trim()) inferred.push('clone');
+        if ((p.design_description || '').trim()) inferred.push('design');
+        if ((p.sing_style || '').trim()) inferred.push('sing');
+        if (!inferred.length || (p.voice || '').trim() || (p.style_hint || '').trim()) inferred.unshift('default');
+        return inferred;
       }
 
-      async function removeVoiceAvatar(v) {
-        const res = await apiPost('voices/avatar', { voice_id: v.id, remove: true });
-        if (!res || res.error) {
-          showError((res && res.error) || '头像移除失败');
-          return;
-        }
-        showSuccess('头像已移除');
-        loadVoices();
+      function profileSummaryText(p) {
+        return (
+          (p.style_hint || '').trim()
+          || (p.design_description || '').trim()
+          || (p.clone_style_prompt || '').trim()
+          || (p.sing_style || '').trim()
+          || '（未填风格，回退全局）'
+        );
       }
 
-      // 档案编辑器创建设计音色：描述取本档案第 2 步的「音色描述」
-      async function createDesignVoice() {
-        const desc = (profileForm.design_description || '').trim();
-        if (!desc) {
-          showError('先在第 2 步填「音色描述」');
-          return;
-        }
-        const voiceId = (profileNewDesignId.value || profileForm.name || '')
-          .trim()
-          .replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]/g, '')
-          .slice(0, 32);
-        if (!voiceId) {
-          showError('先填一个音色 ID（或档案名）');
-          return;
-        }
-        if (profileDesignBusy.value) return;
-        profileDesignBusy.value = true;
-        try {
-          const res = await apiPost('voices/design', {
-            voice_id: voiceId,
-            name: voiceId,
-            description: desc
-          });
-          if (!res || res.error) {
-            showError((res && res.error) || '创建失败');
-            return;
-          }
-          showSuccess('已创建设计音色: ' + voiceId);
-          profileForm.voice = voiceId;
-          if (profileForm.modes.indexOf('design') < 0) toggleProfileMode('design');
-          profileNewDesignId.value = '';
-          loadVoices();
-        } finally {
-          profileDesignBusy.value = false;
-        }
-      }
-
-      // 两步确认删除（AstrBot 插件页 webview 原生 confirm 可能被拦截，
-      // 用页面内确认替换，确保「已注册音色」删除可用）
-      async function deleteVoice(voiceId) {
-        if (deleteConfirmId.value === voiceId) {
-          deleteConfirmId.value = '';
-          const res = await apiPost('voices/delete', { voice_id: voiceId });
-          if (res && res.error) {
-            showError(res.error);
-          } else {
-            showSuccess('已删除: ' + voiceId);
-            loadVoices();
-            loadClonePool();
-            loadDesignPool();
-          }
-        } else {
-          deleteConfirmId.value = voiceId;
-        }
-      }
-
-      function cancelDelete() {
-        deleteConfirmId.value = '';
-      }
-
-      async function loadClonePool() {
-        loadingPool.value = true;
-        const res = await apiGet('voices/clone-style-pool');
-        if (res) {
-          clonePool.value = {
-            global: res.global || { style_prompt: '', audio_tags: '' },
-            voices: res.voices || []
-          };
-          clonePoolRaw.value = res.raw || [];
-          clonePoolUnregistered.value = res.unregistered || [];
-        }
-        loadingPool.value = false;
-      }
-
-      async function saveCloneStyleRow(v) {
-        const res = await apiPost('voices/clone-style', {
-          voice_id: v.voice_id,
-          style: (v.style_prompt || '').trim(),
-          audio_tags: (v.audio_tags || '').trim()
+      const filteredProfiles = computed(() => {
+        const f = modeFilter.value;
+        if (f === 'all') return profiles.value;
+        return profiles.value.filter(p => {
+          const modes = Array.isArray(p.modes) ? p.modes : [];
+          if (!modes.length) return true;
+          return modes.indexOf(f) >= 0;
         });
-        if (res && res.error) {
-          showError(res.error);
-        } else {
-          showSuccess(`已保存 ${v.name || v.voice_id} 的风格与标签`);
-          loadClonePool();
-        }
-      }
-
-      async function loadDesignPool() {
-        loadingDesignPool.value = true;
-        const res = await apiGet('voices/design-style-pool');
-        if (res) {
-          designPool.value = {
-            global: res.global || { description: '' },
-            voices: res.voices || []
-          };
-          designPoolRaw.value = res.raw || [];
-          designPoolUnregistered.value = res.unregistered || [];
-        }
-        loadingDesignPool.value = false;
-      }
-
-      async function saveDesignStyleRow(v) {
-        const desc = (v.description || '').trim();
-        const res = await apiPost('voices/design', {
-          voice_id: v.voice_id,
-          name: v.name || v.voice_id,
-          description: desc
-        });
-        if (res && res.error) {
-          showError(res.error);
-        } else {
-          showSuccess(`已保存 ${v.name || v.voice_id} 的设计描述`);
-          loadDesignPool();
-        }
-      }
-
-      function poolRawJson(kind) {
-        const raw = kind === 'clone' ? clonePoolRaw.value : designPoolRaw.value;
-        return JSON.stringify(raw || [], null, 2);
-      }
-
-      // 实时校验草稿：条目数、缺 name 项、未注册音色（导入后保留，注册即生效）
-      const poolJsonMeta = computed(() => {
-        const text = (poolJsonDraft.value || '').trim();
-        if (!text) return { count: 0, unregistered: [], invalid: 0, error: '' };
-        try {
-          const parsed = JSON.parse(text);
-          const list = Array.isArray(parsed) ? parsed : [parsed];
-          const names = list
-            .filter(x => x && typeof x === 'object')
-            .map(x => String(x.name || x.voice_id || x.id || '').trim())
-            .filter(Boolean);
-          const registered = new Set(registeredVoices.value.map(v => v.id));
-          return {
-            count: names.length,
-            unregistered: [...new Set(names.filter(n => !registered.has(n)))],
-            invalid: list.length - names.length,
-            error: ''
-          };
-        } catch (e) {
-          return { count: 0, unregistered: [], invalid: 0, error: e.message || 'JSON 解析失败' };
-        }
       });
 
-      async function togglePoolJson(kind) {
-        if (poolJsonView.value === kind) {
-          poolJsonView.value = '';
-          return;
-        }
-        poolJsonView.value = kind;
-        poolReplaceConfirm.value = false;
-        if (kind === 'clone') await loadClonePool();
-        else await loadDesignPool();
-        poolJsonDraft.value = poolRawJson(kind);
-      }
+      const migrationSummary = computed(() => {
+        const m = migration.value || {};
+        const parts = [];
+        if (m.clone_count) parts.push(`${m.clone_count} 个旧克隆音色`);
+        if (m.design_count) parts.push(`${m.design_count} 个旧设计音色`);
+        if (m.pool_only_count) parts.push(`${m.pool_only_count} 条风格池记录`);
+        if (m.session_count) parts.push(`${m.session_count} 个会话引用`);
+        return parts.join('、');
+      });
 
-      function resetPoolJson() {
-        poolJsonDraft.value = poolRawJson(poolJsonView.value);
-        poolReplaceConfirm.value = false;
-        showSuccess('已恢复为服务器当前内容');
-      }
+      const profileNeedsCloneAudio = computed(() =>
+        profileForm.modes.indexOf('clone') >= 0
+        || !!(profileForm.clone_audio_path || '').trim()
+      );
 
-      function formatPoolJson() {
-        const meta = poolJsonMeta.value;
-        if (meta.error) {
-          showError('JSON 格式错误：' + meta.error);
-          return;
-        }
-        try {
-          poolJsonDraft.value = JSON.stringify(JSON.parse(poolJsonDraft.value), null, 2);
-        } catch (e) {
-          showError('JSON 格式错误：' + (e.message || e));
-        }
-      }
+      const lockModeOptions = computed(() =>
+        profileForm.modes.length ? profileForm.modes.slice() : ['default', 'clone', 'design', 'sing']
+      );
 
-      async function copyPoolJson() {
-        const text = (poolJsonDraft.value || '').trim();
-        if (!text) {
-          showError('没有可复制的内容');
-          return;
-        }
-        try {
-          await copyText(text);
-          showSuccess('JSON 已复制到剪贴板');
-        } catch (e) {
-          showError('复制失败：' + (e.message || e));
-        }
-      }
+      const editingIsExisting = computed(() =>
+        !!editingProfileId.value && editingProfileId.value !== '__new__'
+      );
 
-      async function importPoolJson(mode) {
-        if (poolJsonBusy.value) return;
-        const meta = poolJsonMeta.value;
-        if (meta.error) {
-          showError('JSON 格式错误：' + meta.error);
-          return;
-        }
-        if (!meta.count) {
-          showError('没有可导入的条目：每条至少需要 name（或 voice_id / id）');
-          return;
-        }
-        // 覆盖是破坏性的：第一次点击只进入确认态，再点才执行
-        if (mode === 'replace' && !poolReplaceConfirm.value) {
-          poolReplaceConfirm.value = true;
-          return;
-        }
-        poolJsonBusy.value = true;
-        const kind = poolJsonView.value;
-        const res = await apiPost('voices/style-pool', {
-          kind, mode, raw: poolJsonDraft.value
-        });
-        poolJsonBusy.value = false;
-        poolReplaceConfirm.value = false;
-        if (!res || res.error) {
-          showError((res && res.error) || '导入失败');
-          return;
-        }
-        const extra = [];
-        if (res.skipped) extra.push(`跳过 ${res.skipped} 条无效项`);
-        if (res.unregistered && res.unregistered.length) {
-          extra.push(`${res.unregistered.length} 条未注册已保留`);
-        }
-        showSuccess(
-          `${mode === 'replace' ? '已覆盖' : '已合并'} ${res.count} 条` +
-          (extra.length ? '，' + extra.join('，') : '')
-        );
-        if (kind === 'clone') await loadClonePool();
-        else await loadDesignPool();
-        poolJsonDraft.value = poolRawJson(kind);
-        await loadVoices();
-      }
-
-      // ── 试听（音色卡片与风格档案共用） ──
+      // ── 试听 ──
       let previewAudio = null;
       async function playPreview(previewKey, body) {
         previewingId.value = previewKey;
@@ -1371,26 +1149,18 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         }
       }
 
-      function previewVoiceCard(v) {
-        const label = (v.name || v.id || '你的语音助手').trim();
-        const text = `你好，我是${label}，很高兴认识你。`;
-        const body = { text: text };
-        if (v.type === 'design') {
-          body.tts_mode = 'design';
-          body.design_description = v.description || '';
-        } else if (v.type === 'clone') {
-          body.tts_mode = 'clone';
-          body.voice = v.id;
-          body.clone_style_prompt = v.style || '';
-          body.clone_audio_tags = v.audio_tags || '';
-        } else {
-          body.tts_mode = 'default';
-          body.voice = v.id;
+      function previewProfileCard(p, kind) {
+        if (kind === 'sing') {
+          const singBody = { text: '一闪一闪亮晶晶，满天都是小星星', sing: true };
+          if (p.sing_style) singBody.sing_style = p.sing_style;
+          if (p.voice) singBody.voice = p.voice;
+          if (p.speed && Number(p.speed) > 0) singBody.speed = Number(p.speed);
+          if (p.pitch !== null && p.pitch !== undefined && p.pitch !== '') {
+            singBody.pitch = Number(p.pitch);
+          }
+          playPreview((p.id || '__draft__') + ':sing', singBody);
+          return;
         }
-        playPreview(v.id, body);
-      }
-
-      function previewProfileCard(p) {
         const label = (p.name || p.voice || '你的语音助手').trim();
         const text = (p.preview_text || '').trim()
           || `你好，我是${label}，很高兴认识你。`;
@@ -1399,34 +1169,28 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         if (p.style_hint) body.style_hint = p.style_hint;
         if (p.clone_style_prompt) body.clone_style_prompt = p.clone_style_prompt;
         if (p.clone_audio_tags) body.clone_audio_tags = p.clone_audio_tags;
+        if (p.clone_audio_path) body.clone_audio_path = p.clone_audio_path;
         if (p.design_description) body.design_description = p.design_description;
         if (p.emotion) body.emotion = p.emotion;
         if (p.speed && Number(p.speed) > 0) body.speed = Number(p.speed);
         if (p.pitch !== null && p.pitch !== undefined && p.pitch !== '') {
           body.pitch = Number(p.pitch);
         }
-        const mode = (p.tts_mode || '').trim();
-        body.tts_mode = mode || (p.design_description
-          ? 'design'
-          : (p.clone_style_prompt ? 'clone' : 'default'));
-        playPreview(p.id, body);
+        const lockedMode = (p.tts_mode || '').trim();
+        const modes = Array.isArray(p.modes) ? p.modes : [];
+        if (lockedMode) {
+          body.tts_mode = lockedMode;
+        } else if (p.clone_audio_path && (!modes.length || modes.indexOf('clone') >= 0)) {
+          body.tts_mode = 'clone';
+        } else if (p.design_description && (!modes.length || modes.indexOf('design') >= 0)) {
+          body.tts_mode = 'design';
+        } else {
+          body.tts_mode = 'default';
+        }
+        playPreview(p.id || '__draft__', body);
       }
 
-      // ── 风格档案 ──
-      function resetProfileForm() {
-        Object.assign(profileForm, {
-          id: '', name: '', style_hint: '', design_description: '', preview_text: '',
-          voice: '', emotion: '', speed: '', pitch: '',
-          clone_style_prompt: '', clone_audio_tags: '', tts_mode: '',
-          source_persona_id: '', notes: '', modes: []
-        });
-        profileCloneFile.value = null;
-        profileLockMode.value = false;
-        profileNewCloneId.value = '';
-        profileNewDesignId.value = '';
-        profilePickPath.value = '';
-      }
-
+      // ── 档案列表与迁移 ──
       async function loadProfiles() {
         profileLoading.value = true;
         const res = await apiGet('profiles');
@@ -1434,15 +1198,66 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         profileLoading.value = false;
       }
 
+      async function loadMigration() {
+        const res = await apiGet('profiles/migration');
+        if (res) migration.value = res;
+      }
+
+      async function runMigration() {
+        if (migrating.value) return;
+        migrating.value = true;
+        try {
+          const res = await apiPost('profiles/migrate', {});
+          if (!res || res.error) {
+            showError((res && res.error) || '迁移失败');
+            return;
+          }
+          const msg = `迁移完成：新增 ${res.created || 0} 个`
+            + (res.merged ? `、合并 ${res.merged} 个` : '')
+            + (res.sessions_updated ? `、更新 ${res.sessions_updated} 个会话` : '')
+            + '，旧数据已归档备份';
+          showSuccess(msg);
+          await Promise.all([loadProfiles(), loadMigration(), loadAudioFiles()]);
+        } finally {
+          migrating.value = false;
+        }
+      }
+
+      function markJustSaved(pid) {
+        if (!pid) return;
+        justSavedId.value = pid;
+        if (_savedTimer) clearTimeout(_savedTimer);
+        _savedTimer = setTimeout(() => { justSavedId.value = ''; }, 1400);
+      }
+
+      function resetProfileForm() {
+        Object.assign(profileForm, {
+          id: '', name: '', style_hint: '', design_description: '', preview_text: '',
+          voice: '', emotion: '', speed: '', pitch: '',
+          clone_style_prompt: '', clone_audio_tags: '', clone_audio_path: '',
+          clone_audio_filename: '', has_clone_audio: false,
+          avatar: '', avatar_b64: '', avatar_filename: '',
+          sing_style: '',
+          tts_mode: '', source_persona_id: '', notes: '', modes: []
+        });
+        profileCloneFile.value = null;
+        profileLockMode.value = false;
+        profilePickPath.value = '';
+        profileDeleteId.value = '';
+      }
+
+      function closeEditor() {
+        editingProfileId.value = '';
+        resetProfileForm();
+      }
+
       function startEditProfile(p) {
+        resetProfileForm();
         editingProfileId.value = p.id;
+        personaAssistOpen.value = false;
         profileAdvanced.value = false;
         freeformOpen.value = false;
-        profileCloneFile.value = null;
         profileLockMode.value = !!p.tts_mode;
-        profileNewCloneId.value = '';
-        profileNewDesignId.value = '';
-        profilePickPath.value = '';
         Object.assign(profileForm, {
           id: p.id || '',
           name: p.name || '',
@@ -1455,6 +1270,13 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           pitch: p.pitch === null || p.pitch === undefined ? '' : String(p.pitch),
           clone_style_prompt: p.clone_style_prompt || '',
           clone_audio_tags: p.clone_audio_tags || '',
+          clone_audio_path: p.clone_audio_path || '',
+          clone_audio_filename: p.clone_audio_filename || '',
+          has_clone_audio: !!p.has_clone_audio,
+          avatar: p.avatar || '',
+          avatar_b64: p.avatar_b64 || '',
+          avatar_filename: p.avatar_filename || '',
+          sing_style: p.sing_style || '',
           tts_mode: p.tts_mode || '',
           source_persona_id: p.source_persona_id || '',
           notes: p.notes || '',
@@ -1465,12 +1287,14 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
       function newProfile() {
         resetProfileForm();
         editingProfileId.value = '__new__';
+        personaAssistOpen.value = true;
         profileAdvanced.value = false;
         freeformOpen.value = false;
         freeformText.value = '';
       }
 
       async function saveProfile() {
+        const beforeIds = new Set(profiles.value.map(x => x.id));
         const speed = profileForm.speed === ''
           ? 0
           : Math.max(0.5, Math.min(2, Number(profileForm.speed) || 1));
@@ -1489,41 +1313,208 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           pitch: pitch,
           clone_style_prompt: profileForm.clone_style_prompt.trim(),
           clone_audio_tags: profileForm.clone_audio_tags.trim(),
+          clone_audio_path: profileForm.clone_audio_path.trim(),
+          avatar: profileForm.avatar.trim(),
+          sing_style: profileForm.sing_style.trim(),
           tts_mode: profileLockMode.value ? profileForm.tts_mode.trim() : '',
           source_persona_id: profileForm.source_persona_id.trim(),
           notes: profileForm.notes.trim(),
           modes: profileForm.modes.slice()
         };
         const res = await apiPost('profiles/save', { profile: payload });
-        if (res && res.error) {
-          showError(res.error);
-        } else {
-          showSuccess('档案已保存');
-          editingProfileId.value = '';
-          resetProfileForm();
-          loadProfiles();
+        if (!res || res.error) {
+          showError((res && res.error) || '保存失败');
+          return;
         }
+        let savedId = payload.id || '';
+        if (!savedId && Array.isArray(res.profiles)) {
+          const added = res.profiles.find(x => x && x.id && !beforeIds.has(x.id));
+          if (added) savedId = added.id;
+        }
+        showSuccess('风格档案已保存');
+        closeEditor();
+        await Promise.all([loadProfiles(), loadAudioFiles()]);
+        markJustSaved(savedId);
       }
 
-      async function deleteProfile(p) {
-        if (profileDeleteId.value !== p.id) {
-          profileDeleteId.value = p.id;
+      async function deleteEditingProfile() {
+        const pid = (profileForm.id || '').trim();
+        if (!pid) return;
+        if (profileDeleteId.value !== pid) {
+          profileDeleteId.value = pid;
           return;
         }
         profileDeleteId.value = '';
-        const res = await apiPost('profiles/delete', { profile_id: p.id });
-        if (res && res.error) {
-          showError(res.error);
-        } else {
-          showSuccess('已删除档案: ' + (p.name || p.id));
-          loadProfiles();
+        const res = await apiPost('profiles/delete', { profile_id: pid });
+        if (!res || res.error) {
+          showError((res && res.error) || '删除失败');
+          return;
+        }
+        showSuccess('已删除档案: ' + (profileForm.name || pid));
+        closeEditor();
+        await Promise.all([loadProfiles(), loadAudioFiles()]);
+      }
+
+      // ── 头像上传/移除（选图即传，实时预览） ──
+      async function onProfileAvatarChange(e) {
+        const file = (e.target.files && e.target.files[0]) || null;
+        if (!file) return;
+        if (avatarBusy.value) return;
+        avatarBusy.value = true;
+        try {
+          const b64 = await fileToBase64(file);
+          const res = await apiPost('profiles/avatar', {
+            profile_id: editingIsExisting.value ? profileForm.id : '',
+            file_b64: b64,
+            filename: file.name || 'avatar.png'
+          });
+          if (!res || res.error) {
+            showError((res && res.error) || '头像上传失败');
+            return;
+          }
+          profileForm.avatar = res.avatar_path || '';
+          profileForm.avatar_b64 = res.avatar_b64 || '';
+          profileForm.avatar_filename = res.avatar_filename || '';
+          showSuccess('头像已更新');
+          if (editingIsExisting.value) loadProfiles();
+        } catch (err) {
+          showError('图片读取失败：' + (err.message || err));
+        } finally {
+          avatarBusy.value = false;
+          e.target.value = '';
         }
       }
 
-      // ── 人格助手：点一次 → 生成草稿 → 用户改 → 保存 ──
+      async function removeProfileAvatar() {
+        if (avatarBusy.value) return;
+        avatarBusy.value = true;
+        try {
+          const res = await apiPost('profiles/avatar', {
+            profile_id: editingIsExisting.value ? profileForm.id : '',
+            avatar_path: profileForm.avatar || '',
+            remove: true
+          });
+          if (!res || res.error) {
+            showError((res && res.error) || '头像移除失败');
+            return;
+          }
+          profileForm.avatar = '';
+          profileForm.avatar_b64 = '';
+          profileForm.avatar_filename = '';
+          showSuccess('头像已移除');
+          if (editingIsExisting.value) loadProfiles();
+        } finally {
+          avatarBusy.value = false;
+        }
+      }
+
+      // ── 克隆参考音频（直绑到档案，不再创建旧自定义音色） ──
+      async function loadAudioFiles() {
+        const res = await apiGet('voices/clone-audio-files');
+        if (res) profileAudioFiles.value = res.files || [];
+      }
+
+      function onProfileCloneFileChange(e) {
+        profileCloneFile.value = (e.target.files && e.target.files[0]) || null;
+      }
+
+      async function submitProfileCloneAudio(body) {
+        const res = await apiPost('profiles/clone-audio', Object.assign({
+          profile_id: editingIsExisting.value ? profileForm.id : '',
+          stem: profileForm.name || profileForm.id || ''
+        }, body));
+        if (!res || res.error) {
+          showError((res && res.error) || '参考音频设置失败');
+          return;
+        }
+        profileForm.clone_audio_path = res.audio_path || '';
+        profileForm.clone_audio_filename = res.audio_filename || '';
+        profileForm.has_clone_audio = true;
+        if (profileForm.modes.indexOf('clone') < 0) toggleProfileMode('clone');
+        profileCloneFile.value = null;
+        profilePickPath.value = '';
+        showSuccess('参考音频已绑定: ' + (res.audio_filename || ''));
+        loadAudioFiles();
+        if (editingIsExisting.value) loadProfiles();
+      }
+
+      async function uploadProfileCloneAudio() {
+        const file = profileCloneFile.value;
+        if (!file) {
+          showError('先选择一个 mp3 / wav 文件');
+          return;
+        }
+        if (profileCloneBusy.value) return;
+        profileCloneBusy.value = true;
+        try {
+          const b64 = await fileToBase64(file);
+          await submitProfileCloneAudio({
+            file_b64: b64,
+            filename: file.name || 'audio.wav'
+          });
+        } catch (e) {
+          showError('音频文件读取失败：' + (e.message || e));
+        } finally {
+          profileCloneBusy.value = false;
+        }
+      }
+
+      async function bindProfileCloneFile() {
+        const p = (profilePickPath.value || '').trim();
+        if (!p) {
+          showError('先选择一个已有音频文件');
+          return;
+        }
+        if (profileCloneBusy.value) return;
+        profileCloneBusy.value = true;
+        try {
+          await submitProfileCloneAudio({ audio_path: p });
+        } finally {
+          profileCloneBusy.value = false;
+        }
+      }
+
+      function clearProfileCloneAudio() {
+        profileForm.clone_audio_path = '';
+        profileForm.clone_audio_filename = '';
+        profileForm.has_clone_audio = false;
+      }
+
+      // ── 可用模式切换 ──
+      function toggleProfileMode(mode) {
+        const idx = profileForm.modes.indexOf(mode);
+        if (idx >= 0) profileForm.modes.splice(idx, 1);
+        else profileForm.modes.push(mode);
+        if (profileLockMode.value) {
+          const opts = lockModeOptions.value;
+          if (opts.indexOf(profileForm.tts_mode) < 0) {
+            profileForm.tts_mode = opts[0] || '';
+            if (!opts.length) profileLockMode.value = false;
+          }
+        }
+      }
+
+      function onProfileLockChange() {
+        if (!profileLockMode.value) return;
+        if (lockModeOptions.value.indexOf(profileForm.tts_mode) < 0) {
+          profileForm.tts_mode = lockModeOptions.value[0];
+        }
+      }
+
+      // ── 人格助手 & AI 优化 ──
       async function loadPersonas() {
         const res = await apiGet('personas');
         if (res) personas.value = res.personas || [];
+      }
+
+      async function loadProviders() {
+        const res = await apiGet('providers');
+        if (res) {
+          providers.value = res.providers || [];
+          providerDefault.value = res.default || '';
+          providerFallback.value = res.fallback_model || '';
+          providerPick.value = res.default || '';
+        }
       }
 
       async function compileFromPersona() {
@@ -1541,16 +1532,20 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
             showError((res && res.error) || '编译失败');
           } else if (res.profile) {
             const p = res.profile;
-            resetProfileForm();
-            const modes = [];
-            if ((p.style_hint || '').trim()) modes.push('default', 'clone');
-            if ((p.design_description || '').trim()) modes.push('design');
+            const modes = Array.isArray(profileForm.modes) ? profileForm.modes.slice() : [];
+            if ((p.style_hint || '').trim()) {
+              if (modes.indexOf('default') < 0) modes.push('default');
+              if (modes.indexOf('clone') < 0) modes.push('clone');
+            }
+            if ((p.design_description || '').trim() && modes.indexOf('design') < 0) {
+              modes.push('design');
+            }
             Object.assign(profileForm, {
-              name: p.name || '',
+              name: p.name || profileForm.name || '',
               style_hint: p.style_hint || '',
               design_description: p.design_description || '',
               preview_text: p.preview_text || '',
-              voice: p.voice || '',
+              voice: p.voice || profileForm.voice || '',
               emotion: p.emotion || '',
               speed: p.speed && Number(p.speed) > 0 ? String(p.speed) : '',
               pitch: p.pitch === null || p.pitch === undefined ? '' : String(p.pitch),
@@ -1558,20 +1553,10 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
               source_persona_id: p.source_persona_id || personaPick.value,
               modes: modes
             });
-            editingProfileId.value = '__new__';
-            showSuccess('已生成草稿，改完点「保存档案」');
+            showSuccess('草稿已填入下方，可微调后点「保存档案」');
           }
         } finally {
           compiling.value = false;
-        }
-      }
-
-      // ── AI 优化：只改写已填的风格文本，不新增音频标签、不落库 ──
-      async function loadProviders() {
-        const res = await apiGet('providers');
-        if (res) {
-          providers.value = res.providers || [];
-          providerPick.value = res.default || '';
         }
       }
 
@@ -1582,7 +1567,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           if (value) texts[key] = value;
         });
         if (!Object.keys(texts).length) {
-          showError('先在下面填一段风格指令或音色描述，再点优化');
+          showError('先填写一段风格指令或音色描述，再点 AI 优化');
           return;
         }
         if (polishing.value) return;
@@ -1590,7 +1575,7 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         try {
           const res = await apiPost('personas/polish', {
             texts: texts,
-            persona_id: personaPick.value,
+            persona_id: personaPick.value || profileForm.source_persona_id,
             provider_id: providerPick.value
           });
           if (!res || res.error) {
@@ -1601,145 +1586,12 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
             const value = String(res.fields[key] || '').trim();
             if (value) profileForm[key] = value;
           });
-          if (!editingProfileId.value) editingProfileId.value = '__new__';
           showSuccess('已优化，未保存；确认后点「保存档案」');
         } finally {
           polishing.value = false;
         }
       }
 
-      const profileBoundVoice = computed(() =>
-        registeredVoices.value.find(v => v.id === profileForm.voice) || null
-      );
-      const profileNeedsCloneAudio = computed(() =>
-        profileForm.modes.indexOf('clone') >= 0
-        || (profileBoundVoice.value && profileBoundVoice.value.type === 'clone')
-      );
-      const profileNeedsDesignVoice = computed(() =>
-        profileForm.modes.indexOf('design') >= 0
-        || (profileBoundVoice.value && profileBoundVoice.value.type === 'design')
-      );
-      const boundCloneVoice = computed(() =>
-        profileBoundVoice.value && profileBoundVoice.value.type === 'clone'
-          ? profileBoundVoice.value
-          : null
-      );
-
-      function toggleProfileMode(mode) {
-        const idx = profileForm.modes.indexOf(mode);
-        if (idx >= 0) profileForm.modes.splice(idx, 1);
-        else profileForm.modes.push(mode);
-        // 取消勾选当前锁定的模式时，锁定值必须仍然落在可用模式里
-        if (profileLockMode.value) {
-          const opts = lockModeOptions.value;
-          if (opts.indexOf(profileForm.tts_mode) < 0) {
-            profileForm.tts_mode = opts[0] || '';
-            if (!opts.length) profileLockMode.value = false;
-          }
-        }
-      }
-
-      const lockModeOptions = computed(() =>
-        profileForm.modes.length ? profileForm.modes.slice() : ['default', 'clone', 'design']
-      );
-
-      function onProfileLockChange() {
-        if (!profileLockMode.value) return;
-        if (lockModeOptions.value.indexOf(profileForm.tts_mode) < 0) {
-          profileForm.tts_mode = lockModeOptions.value[0];
-        }
-      }
-
-      function modeLabel(mode) {
-        return ({ default: '默认', clone: '克隆', design: '设计' })[mode] || mode;
-      }
-
-      function modeBadgeClass(mode) {
-        return ({ default: 'default', clone: 'clone', design: 'design' })[mode] || 'default';
-      }
-
-      function onProfileCloneFileChange(e) {
-        profileCloneFile.value = (e.target.files && e.target.files[0]) || null;
-      }
-
-      function targetCloneId() {
-        if (boundCloneVoice.value) return boundCloneVoice.value.id;
-        return (profileNewCloneId.value || profileForm.name || '')
-          .trim()
-          .replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]/g, '')
-          .slice(0, 32);
-      }
-
-      async function loadAudioFiles() {
-        const res = await apiGet('voices/clone-audio-files');
-        if (res) profileAudioFiles.value = res.files || [];
-      }
-
-      async function submitCloneAudio(body) {
-        const res = await apiPost('voices/clone-audio', body);
-        if (!res || res.error) {
-          showError((res && res.error) || '参考音频设置失败');
-          return;
-        }
-        showSuccess(
-          (res.created ? '已创建克隆音色: ' : '参考音频已更新: ')
-          + (res.audio_filename || res.voice_id || '')
-        );
-        if (res.created) {
-          profileForm.voice = res.voice_id;
-          if (profileForm.modes.indexOf('clone') < 0) toggleProfileMode('clone');
-          profileNewCloneId.value = '';
-        }
-        profileCloneFile.value = null;
-        profilePickPath.value = '';
-        loadVoices();
-        loadAudioFiles();
-      }
-
-      async function uploadProfileCloneAudio() {
-        const file = profileCloneFile.value;
-        if (!file) {
-          showError('先选择一个 mp3 / wav 文件');
-          return;
-        }
-        const voiceId = targetCloneId();
-        if (!voiceId) {
-          showError('先填一个音色 ID');
-          return;
-        }
-        if (profileCloneBusy.value) return;
-        profileCloneBusy.value = true;
-        try {
-          const b64 = await fileToBase64(file);
-          await submitCloneAudio({
-            voice_id: voiceId,
-            file_b64: b64,
-            filename: file.name || 'audio.wav'
-          });
-        } catch (e) {
-          showError('音频文件读取失败：' + (e.message || e));
-        } finally {
-          profileCloneBusy.value = false;
-        }
-      }
-
-      async function bindProfileCloneFile() {
-        const path = (profilePickPath.value || '').trim();
-        const voiceId = targetCloneId();
-        if (!path || !voiceId) {
-          showError(!voiceId ? '先填一个音色 ID' : '先选择一个文件');
-          return;
-        }
-        if (profileCloneBusy.value) return;
-        profileCloneBusy.value = true;
-        try {
-          await submitCloneAudio({ voice_id: voiceId, audio_path: path });
-        } finally {
-          profileCloneBusy.value = false;
-        }
-      }
-
-      // ── 从一段描述解析并填入（LLM 只做录入辅助，保存的仍是字段） ──
       function openFreeform() {
         freeformOpen.value = true;
         freeformText.value = freeformText.value || '';
@@ -1754,7 +1606,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         if (freeformBusy.value) return;
         freeformBusy.value = true;
         const res = await apiPost('personas/compile', {
-          raw_prompt: text
+          raw_prompt: text,
+          provider_id: providerPick.value
         });
         freeformBusy.value = false;
         if (!res || res.error) {
@@ -1762,10 +1615,9 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
           return;
         }
         const profile = res.profile || {};
-        // 只填非空字段，不覆盖已手填内容；speed/pitch 由用户自己微调
         const fill = (key, value) => {
-          const text = value === undefined || value === null ? '' : String(value).trim();
-          if (text) profileForm[key] = text;
+          const val = value === undefined || value === null ? '' : String(value).trim();
+          if (val) profileForm[key] = val;
         };
         fill('style_hint', profile.style_hint);
         fill('design_description', profile.design_description);
@@ -1774,529 +1626,466 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         fill('voice', profile.voice);
         fill('emotion', profile.emotion);
         freeformOpen.value = false;
-        if (!editingProfileId.value) editingProfileId.value = '__new__';
         showSuccess('已填入字段，请核对后保存');
       }
 
-      function onCardCloneFileChange(voiceId, e) {
-        cloneEditFiles[voiceId] = (e.target.files && e.target.files[0]) || null;
-      }
-
-      // ── 音色卡片行内保存（吸收原风格控制池的编辑能力 + 克隆音频替换） ──
-      async function saveVoiceCardStyle(v) {
-        let res;
-        if (v.type === 'design') {
-          res = await apiPost('voices/design', {
-            voice_id: v.id,
-            name: v.name || v.id,
-            description: (v.description || '').trim()
-          });
-        } else {
-          res = await apiPost('voices/clone-style', {
-            voice_id: v.id,
-            style: (v.style || '').trim(),
-            audio_tags: (v.audio_tags || '').trim()
-          });
-          if (res && !res.error) {
-            const pickedFile = cloneEditFiles[v.id];
-            const editedPath = (cloneEditPaths[v.id] || '').trim();
-            const prevPath = (v.audio_path || '').trim();
-            if (pickedFile) {
-              try {
-                const b64 = await fileToBase64(pickedFile);
-                const audioRes = await apiPost('voices/clone-audio', {
-                  voice_id: v.id,
-                  file_b64: b64,
-                  filename: pickedFile.name || 'audio.wav'
-                });
-                if (!audioRes || audioRes.error) {
-                  showError((audioRes && audioRes.error) || '参考音频上传失败');
-                  return;
-                }
-                cloneEditFiles[v.id] = null;
-              } catch (e) {
-                showError('音频文件读取失败：' + (e.message || e));
-                return;
-              }
-            } else if (editedPath && editedPath !== prevPath) {
-              const audioRes = await apiPost('voices/clone-audio', {
-                voice_id: v.id,
-                audio_path: editedPath
-              });
-              if (!audioRes || audioRes.error) {
-                showError((audioRes && audioRes.error) || '参考音频路径更新失败');
-                return;
-              }
-            }
-          }
-        }
-        if (!res || res.error) {
-          showError((res && res.error) || '保存失败');
-        } else {
-          showSuccess(`已保存 ${v.name || v.id} 的配置`);
-          loadVoices();
-          loadClonePool();
-          loadDesignPool();
-        }
-      }
-
-      function toggleExpand(id) {
-        if (expandedId.value === id) {
-          expandedId.value = '';
-          return;
-        }
-        expandedId.value = id;
-        const target = registeredVoices.value.find(x => x.id === id);
-        if (target && target.type === 'clone') {
-          cloneEditPaths[id] = target.audio_path || '';
-          cloneEditFiles[id] = null;
-        }
+      function onKeydown(e) {
+        if (e.key === 'Escape' && editingProfileId.value) closeEditor();
       }
 
       onMounted(() => {
-        loadVoices();
-        loadClonePool();
-        loadDesignPool();
         loadProfiles();
+        loadMigration();
         loadPersonas();
         loadProviders();
         loadAudioFiles();
+        window.addEventListener('keydown', onKeydown);
+      });
+
+      onUnmounted(() => {
+        window.removeEventListener('keydown', onKeydown);
+        if (_savedTimer) clearTimeout(_savedTimer);
       });
 
       return {
-        registeredVoices, loading, clonePool, loadingPool,
-        designPool, loadingDesignPool, deleteConfirmId,
-        deleteVoice,
-        cancelDelete, saveCloneStyleRow,
-        loadDesignPool, saveDesignStyleRow, icon,
-        // 卡片 + 试听 + JSON 预览 + 克隆音频编辑
-        expandedId, previewingId, toggleExpand, previewVoiceCard,
-        saveVoiceCardStyle, poolJsonView, togglePoolJson,
-        poolJsonDraft, poolJsonMeta, poolJsonBusy, poolReplaceConfirm,
-        copyPoolJson, formatPoolJson, resetPoolJson, importPoolJson,
-        cloneEditFiles, cloneEditPaths, onCardCloneFileChange,
-        // 风格档案
-        profiles, profileLoading, editingProfileId, profileDeleteId,
-        profileForm, newProfile, startEditProfile, saveProfile,
-        deleteProfile, resetProfileForm, loadProfiles, previewProfileCard,
-        profileAdvanced, freeformOpen, freeformText,
-        freeformBusy, openFreeform, applyFreeform,
-        // 人格助手
-        personas, personaPick, compiling, compileFromPersona,
-        providers, providerPick, polishing, polishProfileText,
-        profileBoundVoice, profileNeedsCloneAudio, toggleProfileMode,
-        modeLabel, modeBadgeClass, profileCloneFile, profileCloneBusy,
-        onProfileCloneFileChange, uploadProfileCloneAudio,
+        BUILTIN_VOICES, icon, LOGO_DATA_URI,
+        profiles, filteredProfiles, profileLoading, editingProfileId, editingIsExisting,
+        profileDeleteId, previewingId, modeFilter, justSavedId,
+        profileForm, modeLabel, modeBadgeClass, profileCardBadges, profileSummaryText,
+        newProfile, startEditProfile, closeEditor, saveProfile, deleteEditingProfile,
+        previewProfileCard,
+        migration, migrating, migrationExpanded, migrationSummary, runMigration,
+        personas, personaPick, compiling, personaAssistOpen, compileFromPersona,
+        providers, providerPick, defaultProviderLabel, polishing, polishProfileText,
+        profileNeedsCloneAudio, toggleProfileMode,
         profileLockMode, lockModeOptions, onProfileLockChange,
-        boundCloneVoice, profileNewCloneId, profilePickPath,
-        profileAudioFiles, bindProfileCloneFile,
-        // 新建设计音色 + 卡片头像
-        profileNeedsDesignVoice, profileNewDesignId, profileDesignBusy,
-        createDesignVoice, avatarEditFiles, onCardAvatarChange,
-        uploadVoiceAvatar, removeVoiceAvatar
+        profileCloneFile, profileCloneBusy, profilePickPath, profileAudioFiles,
+        onProfileCloneFileChange, uploadProfileCloneAudio, bindProfileCloneFile,
+        clearProfileCloneAudio,
+        avatarBusy, onProfileAvatarChange, removeProfileAvatar,
+        profileAdvanced, freeformOpen, freeformText, freeformBusy,
+        openFreeform, applyFreeform
       };
     },
     template: `
 <div class="page voices-page">
-  <div class="page-header"><h2><span v-html="icon('user-circle')"></span> 音色管理</h2></div>
+  <div class="page-header"><h2><span v-html="icon('user-circle')"></span> 音色与风格档案</h2></div>
 
-  <div class="card" style="margin-top:20px;">
-    <div class="section-title">
-      <span v-html="icon('list')"></span> 已配置音色
-      <span class="session-badge" style="margin-left:8px;">{{ registeredVoices.length }}</span>
-      <button class="btn-small" :class="{ active: poolJsonView === 'clone' }" style="margin-left:auto;" @click="togglePoolJson('clone')"><span v-html="icon('code')"></span> 克隆池 JSON</button>
-      <button class="btn-small" :class="{ active: poolJsonView === 'design' }" @click="togglePoolJson('design')"><span v-html="icon('code')"></span> 设计池 JSON</button>
-    </div>
-    <div v-if="poolJsonView" class="pool-json-panel">
-      <div class="pool-json-header">
-        <span>{{ poolJsonView === 'clone' ? '克隆音色风格控制池' : '设计音色风格控制池' }}</span>
-        <div class="voice-actions">
-          <button class="btn-small" @click="formatPoolJson"><span v-html="icon('adjustments')"></span> 格式化</button>
-          <button class="btn-small" @click="copyPoolJson"><span v-html="icon('copy')"></span> 复制</button>
-          <button class="btn-small" @click="resetPoolJson"><span v-html="icon('refresh')"></span> 重置</button>
-          <button class="btn-small" @click="poolJsonView = ''"><span v-html="icon('x')"></span> 收起</button>
+  <transition name="banner-fade">
+    <div v-if="migration.needed" class="migration-banner">
+      <div class="migration-banner-main">
+        <div class="migration-banner-title">
+          <span v-html="icon('alert-circle')"></span>
+          <span>检测到旧版自定义音色数据，建议一键迁移为风格档案</span>
+        </div>
+        <p class="migration-banner-desc">
+          发现 {{ migrationSummary }}。迁移后所有旧克隆/设计音色与风格配置会合并为新版「风格档案」，音频与头像原文件保持不动，旧注册表自动备份留档。
+        </p>
+        <div v-if="migrationExpanded && migration.items && migration.items.length" class="migration-items">
+          <span v-for="item in migration.items" :key="item.type + ':' + item.id" class="migration-chip">
+            <span class="badge" :class="item.type">{{ item.type === 'design' ? '设计' : '克隆' }}</span>
+            <span>{{ item.name || item.id }}</span>
+          </span>
         </div>
       </div>
-      <textarea class="text-input json-editor" v-model="poolJsonDraft" rows="12" spellcheck="false" placeholder="[]"></textarea>
-      <div class="pool-json-meta">
-        <span v-if="poolJsonMeta.error" class="pool-json-error">JSON 错误：{{ poolJsonMeta.error }}</span>
-        <template v-else>
-          <span>共 {{ poolJsonMeta.count }} 条</span>
-          <span v-if="poolJsonMeta.invalid">· {{ poolJsonMeta.invalid }} 条缺少 name 会被跳过</span>
-          <span v-if="poolJsonMeta.unregistered.length" class="pool-json-warn">· 未注册音色：{{ poolJsonMeta.unregistered.join('、') }}（导入后保留，注册即生效）</span>
-        </template>
-      </div>
-      <div class="pool-json-actions">
-        <button class="btn-primary btn-small" :disabled="poolJsonBusy" @click="importPoolJson('merge')"><span v-html="icon('save')"></span> 合并导入</button>
-        <button class="btn-small btn-danger-small" :disabled="poolJsonBusy" @click="importPoolJson('replace')"><span v-html="icon('trash')"></span> {{ poolReplaceConfirm ? '确认覆盖整个池？' : '覆盖导入' }}</button>
-        <span class="json-editor-hint">合并 = 按 name 更新已有条目；覆盖 = 用当前 JSON 整体替换</span>
+      <div class="migration-banner-actions">
+        <button class="btn-primary btn-small" :disabled="migrating" @click="runMigration">
+          {{ migrating ? '迁移中…' : '一键迁移为风格档案' }}
+        </button>
+        <button v-if="migration.items && migration.items.length" class="btn-small" @click="migrationExpanded = !migrationExpanded">
+          {{ migrationExpanded ? '收起明细' : '查看明细 (' + migration.items.length + ')' }}
+        </button>
       </div>
     </div>
-    <p style="color:var(--text-muted);font-size:12px;margin-bottom:14px;">
-      点铅笔直接编辑：设计音色改描述、克隆音色改风格/音频标签/参考音频，可上传人物头像；保存即与「插件配置」联动生效。新建音色在下方「风格档案」编辑器里完成。
+  </transition>
+
+  <div class="card">
+    <div class="section-title profiles-bar">
+      <div class="profiles-bar-left">
+        <span v-html="icon('palette')"></span> 风格档案
+        <span class="session-badge">{{ profiles.length }}</span>
+        <div class="filter-pills">
+          <button type="button" class="filter-pill" :class="{ active: modeFilter === 'all' }" @click="modeFilter = 'all'">全部</button>
+          <button type="button" class="filter-pill" :class="{ active: modeFilter === 'default' }" @click="modeFilter = 'default'">默认</button>
+          <button type="button" class="filter-pill" :class="{ active: modeFilter === 'clone' }" @click="modeFilter = 'clone'">克隆</button>
+          <button type="button" class="filter-pill" :class="{ active: modeFilter === 'design' }" @click="modeFilter = 'design'">设计</button>
+          <button type="button" class="filter-pill" :class="{ active: modeFilter === 'sing' }" @click="modeFilter = 'sing'">唱歌</button>
+        </div>
+      </div>
+      <button class="btn-primary btn-small" @click="newProfile"><span v-html="icon('save')"></span> 新建档案</button>
+    </div>
+
+    <p class="profiles-subhint">
+      档案是<b>引用</b>不是拷贝：同一档案可同时配好预置音色、克隆参考音频与设计描述，多个会话共用、修改同步。优先级：单次请求 &gt; 档案 &gt; 会话字段 &gt; 全局配置。
     </p>
-    <div v-if="loading" class="loading"><span class="spinner"></span> 加载中...</div>
-    <div v-else-if="registeredVoices.length === 0" class="empty-hint">暂无自定义音色，在下方「风格档案」编辑器里绑定音色处新建</div>
-    <div v-else class="voice-grid">
-      <div v-for="v in registeredVoices" :key="v.id" class="voice-tile">
-        <div class="voice-card-top">
-          <div class="voice-card-title">
-            <span class="voice-name">{{ v.name || v.id }}</span>
-            <span class="badge" :class="v.type">{{ v.type === 'design' ? '设计' : '克隆' }}</span>
+
+    <div v-if="profileLoading" class="loading"><span class="spinner"></span> 加载中...</div>
+    <div v-else-if="profiles.length === 0" class="profiles-empty-state">
+      <img class="profiles-empty-logo" :src="LOGO_DATA_URI" alt="MiMO TTS">
+      <div class="profiles-empty-title">还没有风格档案</div>
+      <p class="profiles-empty-desc">
+        在档案里统一绑定预置音色、克隆参考音频、设计描述与朗读风格，各会话可直接引用并同步更新。
+        <template v-if="migration.needed"><br>检测到旧版自定义音色数据，也可以直接点上方「一键迁移为风格档案」导入。</template>
+      </p>
+      <button type="button" class="btn-primary" @click="newProfile">
+        <span v-html="icon('sparkles')"></span> 新建第一个档案（支持人格生成）
+      </button>
+    </div>
+    <div v-else-if="filteredProfiles.length === 0" class="empty-hint">
+      当前筛选下暂无档案
+    </div>
+    <div v-else class="profile-grid">
+      <div
+        v-for="(p, idx) in filteredProfiles"
+        :key="p.id"
+        class="profile-tile"
+        :class="{
+          'is-playing': previewingId === p.id,
+          'is-editing': editingProfileId === p.id,
+          'just-saved': justSavedId === p.id
+        }"
+        :style="{ '--tile-i': Math.min(idx, 8) }"
+      >
+        <div class="profile-tile-top">
+          <div class="profile-tile-head">
+            <div class="profile-tile-name" :title="p.name || p.id">{{ p.name || p.id }}</div>
+            <div class="profile-tile-badges">
+              <span
+                v-for="m in profileCardBadges(p)"
+                :key="m"
+                class="badge"
+                :class="modeBadgeClass(m)"
+              >{{ modeLabel(m) }}</span>
+              <span v-if="p.clone_audio_path && p.has_clone_audio === false" class="badge badge-warn">缺音频</span>
+            </div>
           </div>
-          <img v-if="v.avatar_b64" class="voice-avatar" :src="v.avatar_b64" alt="">
-          <div v-else class="voice-avatar voice-avatar-empty"></div>
+          <img v-if="p.avatar_b64" class="profile-tile-avatar" :src="p.avatar_b64" alt="">
         </div>
-        <div class="voice-idline">
-          <span class="voice-id">{{ v.id }}</span>
-          <span v-if="v.type === 'clone' && v.audio_filename" class="voice-id" title="当前参考音频">{{ v.audio_filename }}</span>
-          <span v-if="v.type === 'clone' && v.has_audio === false" class="badge badge-warn">缺参考音频</span>
+
+        <div class="profile-tile-meta">
+          <span v-if="p.source_persona_id" class="meta-tag">人格 {{ p.source_persona_id }}</span>
+          <span v-if="p.clone_audio_filename" class="meta-tag" :title="p.clone_audio_filename">{{ p.clone_audio_filename }}</span>
+          <span v-else-if="p.voice" class="meta-tag">{{ p.voice }}</span>
+          <span v-if="p.usage" class="meta-tag">引用 {{ p.usage }}</span>
         </div>
-        <div class="voice-summary">{{ (v.type === 'design' ? v.description : v.style) || '（未填风格，回退全局）' }}</div>
-        <div class="voice-card-fill"></div>
-        <div class="voice-card-foot">
-          <button class="voice-preview-btn" @click="previewVoiceCard(v)" :disabled="previewingId === v.id">
-            ▶ {{ previewingId === v.id ? '试听中…' : '试听' }}
+
+        <div class="profile-tile-summary">{{ profileSummaryText(p) }}</div>
+
+        <div class="profile-tile-foot">
+          <button
+            class="tile-preview-btn"
+            :class="{ playing: previewingId === p.id }"
+            @click="previewProfileCard(p)"
+            :disabled="previewingId === p.id"
+          >
+            <span class="play-dot"></span>
+            {{ previewingId === p.id ? '试听中…' : '试听' }}
           </button>
-          <button class="voice-edit-btn" @click="toggleExpand(v.id)" :title="expandedId === v.id ? '收起' : '编辑'">
+          <button
+            v-if="(p.sing_style || '').trim() || (Array.isArray(p.modes) && p.modes.indexOf('sing') >= 0)"
+            class="tile-preview-btn tile-sing-btn"
+            :class="{ playing: previewingId === (p.id + ':sing') }"
+            @click="previewProfileCard(p, 'sing')"
+            :disabled="previewingId === (p.id + ':sing')"
+            title="用唱歌演绎试唱一句"
+          >
+            <span class="play-dot"></span>
+            {{ previewingId === (p.id + ':sing') ? '试唱中…' : '试唱' }}
+          </button>
+          <button
+            class="tile-edit-btn"
+            @click="startEditProfile(p)"
+            title="编辑档案"
+          >
             <span v-html="icon('edit')"></span>
           </button>
         </div>
-        <div v-if="expandedId === v.id" class="voice-card-edit">
-          <template v-if="v.type === 'design'">
-            <div class="control-group full-width">
-              <label class="control-label">音色描述（声音特征与质感，用于设计音色）</label>
-              <textarea v-model="v.description" rows="3" class="text-input" placeholder="留空 = 使用全局设计描述；可填「风格示例池」分类名"></textarea>
-            </div>
-          </template>
-          <template v-else>
-            <div class="control-group full-width">
-              <label class="control-label">风格控制（自然语言描述语气、语速与情绪）</label>
-              <textarea v-model="v.style" rows="2" class="text-input" placeholder="留空 = 使用全局风格控制"></textarea>
-            </div>
-            <div class="control-group full-width">
-              <label class="control-label">音频标签（注入播报正文开头，如 (温柔) 或 [轻笑]）</label>
-              <textarea v-model="v.audio_tags" rows="2" class="text-input" placeholder="留空 = 使用全局音频标签；如 (温柔) 或 [轻笑] [叹气]"></textarea>
-            </div>
-            <div class="control-group full-width">
-              <label class="control-label">参考音频文件（当前：{{ v.audio_filename || '未设置' }}）</label>
-              <input type="file" accept=".mp3,.wav" @change="onCardCloneFileChange(v.id, $event)" class="file-input">
-              <input type="text" v-model="cloneEditPaths[v.id]" class="text-input" style="margin-top:6px;" placeholder="或填服务器允许目录内的音频路径（如 clone/xxx.wav）；不修改则保持原文件">
-            </div>
-          </template>
-          <div class="control-group full-width">
-            <label class="control-label">人物头像（{{ v.avatar_filename || '未设置' }}）</label>
-            <div class="freeform-actions">
-              <input type="file" accept=".png,.jpg,.jpeg,.webp" @change="onCardAvatarChange(v.id, $event)">
-              <button class="btn-small" @click="uploadVoiceAvatar(v)">上传头像</button>
-              <button v-if="v.avatar_b64" class="btn-small" @click="removeVoiceAvatar(v)">移除头像</button>
-            </div>
-          </div>
-          <div class="voice-actions" style="margin-top:8px;">
-            <button class="btn-small" @click="saveVoiceCardStyle(v)"><span v-html="icon('save')"></span> 保存</button>
-            <template v-if="deleteConfirmId === v.id">
-              <button class="btn-danger-small" @click="deleteVoice(v.id)">确认删除</button>
-              <button class="btn-small" @click="cancelDelete">取消</button>
-            </template>
-            <button v-else class="btn-danger-small" @click="deleteVoice(v.id)"><span v-html="icon('trash')"></span> 删除</button>
-            <button class="btn-small" @click="toggleExpand(v.id)">收起</button>
-          </div>
-        </div>
       </div>
-    </div>
-    <div v-if="clonePool.voices.length" style="margin-top:12px;color:var(--text-muted);font-size:11px;">
-      克隆池全局风格：{{ clonePool.global.style_prompt || '（空）' }} ／ 全局标签：{{ clonePool.global.audio_tags || '（空）' }}
-    </div>
-    <div v-if="designPool.voices.length" style="margin-top:4px;color:var(--text-muted);font-size:11px;">
-      设计池全局描述：{{ designPool.global.description || '（空）' }}
     </div>
   </div>
 
-  <div class="card" style="margin-top:20px;">
-    <div class="section-title">
-      <span v-html="icon('palette')"></span> 风格档案
-      <span class="session-badge" style="margin-left:8px;">{{ profiles.length }}</span>
-      <button class="btn-small" style="margin-left:auto;" @click="newProfile"><span v-html="icon('save')"></span> 新建档案</button>
-    </div>
-    <p style="color:var(--text-muted);font-size:12px;margin-bottom:14px;">
-      档案是<b>引用</b>不是拷贝：多个会话可绑定同一档案，改档案即同步所有会话。
-      优先级：单次请求 &gt; 档案 &gt; 会话字段 &gt; 全局配置。
-    </p>
-
-    <div class="persona-assist" style="border:1px solid var(--border);border-radius:8px;padding:12px;">
-      <div class="section-title" style="font-size:13px;"><span v-html="icon('user-circle')"></span> 人格助手</div>
-      <p style="color:var(--text-muted);font-size:12px;margin:6px 0 10px;">
-        读取 AstrBot 人格 prompt 生成一份草稿，生成后会自动填进下面第 2、5 步的字段，你改完再保存。运行时不读人格，不增加任何延迟。
-      </p>
-      <div class="form-grid">
-        <div class="control-group">
-          <label class="control-label">人格</label>
-          <select v-model="personaPick" class="select-input">
-            <option value="">选择人格...</option>
-            <option v-for="p in personas" :key="p.persona_id" :value="p.persona_id">{{ p.name }}（{{ p.prompt_length }} 字）</option>
-          </select>
-        </div>
-        <div class="control-group">
-          <label class="control-label">模型 <em class="field-note">留空 = 跟随插件配置</em></label>
-          <select v-model="providerPick" class="select-input">
-            <option value="">跟随配置 / 会话当前模型</option>
-            <option v-for="p in providers" :key="p.id" :value="p.id">{{ p.id }}</option>
-          </select>
-        </div>
-      </div>
-      <div class="freeform-actions" style="margin-top:8px;">
-        <button class="btn-primary" @click="compileFromPersona" :disabled="compiling">
-          {{ compiling ? '生成中…' : '从人格生成草稿' }}
-        </button>
-        <button class="btn-small" @click="polishProfileText" :disabled="polishing">
-          {{ polishing ? '优化中…' : '使用 AI 优化' }}
-        </button>
-        <span class="step-hint" style="margin:0;">优化只改写下面已填的风格文本，不新增音频标签，不保存</span>
-      </div>
-      <div v-if="personas.length === 0" class="empty-hint" style="margin-top:8px;">
-        未读到人格：AstrBot 里还没创建人格，或当前插件无权访问
-      </div>
-    </div>
-
-    <div v-if="profileLoading" class="loading"><span class="spinner"></span> 加载中...</div>
-    <div v-else-if="profiles.length === 0 && !editingProfileId" class="empty-hint" style="margin-top:12px;">暂无风格档案，点右上「新建档案」或用人格助手生成</div>
-
-    <div class="voice-list" style="margin-top:14px;">
-      <div v-for="p in profiles" :key="p.id" class="voice-card">
-        <div class="voice-info">
-          <span class="voice-name">{{ p.name || p.id }}</span>
-          <template v-if="p.modes && p.modes.length">
-            <span class="badge" v-for="m in p.modes" :key="m" :class="modeBadgeClass(m)">{{ modeLabel(m) }}</span>
-          </template>
-          <span class="badge design" v-else-if="p.design_description && !p.style_hint">音色描述</span>
-          <span class="badge clone" v-else-if="p.style_hint && !p.design_description">朗读风格</span>
-          <span class="badge default" v-else>混合</span>
-          <span class="voice-id">{{ p.id }}</span>
-        </div>
-        <div class="voice-summary">{{ p.style_hint || p.design_description || '（空档案）' }}</div>
-        <div class="voice-meta">
-          <span v-if="p.voice">音色 {{ p.voice }}</span>
-          <span v-if="p.usage">引用 {{ p.usage }} 个会话</span>
-          <span v-else>未被会话引用</span>
-          <span v-if="p.source_persona_id">源自人格 {{ p.source_persona_id }}</span>
-        </div>
-        <div class="voice-actions">
-          <button class="btn-small" @click="previewProfileCard(p)" :disabled="previewingId === p.id">
-            ▶ {{ previewingId === p.id ? '试听中…' : '试听' }}
+  <teleport to="body">
+    <transition name="sheet">
+      <div v-if="editingProfileId" class="profile-sheet-backdrop" @click.self="closeEditor">
+        <div class="profile-sheet" role="dialog" aria-modal="true">
+        <div class="profile-sheet-head">
+          <div class="sheet-head-left">
+            <img v-if="profileForm.avatar_b64" class="sheet-avatar" :src="profileForm.avatar_b64" alt="">
+            <div class="sheet-head-info">
+              <div class="sheet-title-row">
+                <span class="sheet-title">{{ editingIsExisting ? (profileForm.name || profileForm.id) : '新建风格档案' }}</span>
+                <span class="badge default" v-if="profileForm.source_persona_id">源自人格 {{ profileForm.source_persona_id }}</span>
+                <span class="voice-id" v-if="editingIsExisting">{{ profileForm.id }}</span>
+              </div>
+              <div class="sheet-sub">修改并保存后，所有引用此档案的会话会自动同步</div>
+            </div>
+          </div>
+          <button type="button" class="sheet-close-btn" @click="closeEditor" title="关闭 (Esc)">
+            <span v-html="icon('x')"></span>
           </button>
-          <button class="btn-small" @click="startEditProfile(p)"><span v-html="icon('edit')"></span> 编辑</button>
-          <template v-if="profileDeleteId === p.id">
-            <button class="btn-danger-small" @click="deleteProfile(p)">确认删除</button>
-            <button class="btn-small" @click="profileDeleteId = ''">取消</button>
-          </template>
-          <button v-else class="btn-danger-small" @click="deleteProfile(p)"><span v-html="icon('trash')"></span> 删除</button>
         </div>
-      </div>
-    </div>
 
-    <div v-if="editingProfileId" class="profile-editor">
-      <div class="profile-editor-head">
-        <span>{{ editingProfileId === '__new__' ? '新建档案' : '编辑档案 ' + editingProfileId }}</span>
-        <span class="badge default" v-if="profileForm.source_persona_id">草稿来自人格</span>
-      </div>
-
-      <div class="form-step">
-        <div class="step-num">1</div>
-        <div class="step-body">
-          <div class="step-head">基础信息</div>
-          <p class="step-hint">决定这个档案绑哪个音色、用哪种输出方式；留空就跟随会话设置。</p>
-          <div class="form-grid">
-            <div class="control-group">
-              <label class="control-label">档案名</label>
-              <input type="text" v-model="profileForm.name" class="text-input" placeholder="如：深夜电台">
-            </div>
-            <div class="control-group">
-              <label class="control-label">绑定音色 <em class="field-note">留空 = 跟随会话</em></label>
-              <select v-model="profileForm.voice" class="select-input">
-                <option value="">不绑定（跟随会话）</option>
-                <option v-for="v in registeredVoices" :key="v.id" :value="v.id">{{ v.name || v.id }}（{{ v.type === 'design' ? '设计' : '克隆' }}）</option>
-                <option value="mimo_default">mimo_default</option>
-                <option value="冰糖">冰糖</option>
-                <option value="茉莉">茉莉</option>
-                <option value="苏打">苏打</option>
-                <option value="白桦">白桦</option>
-                <option value="Mia">Mia</option>
-                <option value="Chloe">Chloe</option>
-                <option value="Milo">Milo</option>
-                <option value="Dean">Dean</option>
-              </select>
-            </div>
-            <div class="control-group full-width">
-              <label class="control-label">可用模式 <em class="field-note">不勾 = 不限制</em></label>
-              <div class="mode-chips">
-                <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('default') >= 0 }" @click="toggleProfileMode('default')">默认（预置音色）</button>
-                <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('clone') >= 0 }" @click="toggleProfileMode('clone')">克隆</button>
-                <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('design') >= 0 }" @click="toggleProfileMode('design')">设计</button>
+        <div class="profile-sheet-body">
+          <div class="sheet-persona-box" :class="{ open: personaAssistOpen }">
+            <div class="sheet-persona-head">
+              <div class="sheet-persona-title">
+                <span v-html="icon('sparkles')"></span>
+                <span>人格助手 · 一键生成 / 模型选择</span>
               </div>
-              <label class="lock-row">
-                <input type="checkbox" v-model="profileLockMode" @change="onProfileLockChange">
-                <span>强制使用指定输出模式</span>
-                <select v-if="profileLockMode" v-model="profileForm.tts_mode" class="select-input lock-select">
-                  <option v-for="m in lockModeOptions" :key="m" :value="m">{{ modeLabel(m) }}</option>
-                </select>
-              </label>
-              <p class="step-hint" style="margin:6px 0 0;">
-                可用模式声明这个档案在哪些模式下可用：绑定的音色在别处（如 /voiceclone 列表、会话页选档案）会被按此过滤。
-                不勾「强制」时，输出模式仍跟随会话；勾了则引用该档案的会话一律用选中的模式。
-              </p>
+              <button type="button" class="btn-small" @click="personaAssistOpen = !personaAssistOpen">
+                {{ personaAssistOpen ? '收起' : '展开' }}
+              </button>
             </div>
-
-            <div class="control-group full-width" v-if="profileNeedsCloneAudio">
-              <label class="control-label">克隆参考音频 <em class="field-note">对引用该音色的所有会话立即生效</em></label>
-              <p class="step-hint" v-if="profileBoundVoice && profileBoundVoice.type === 'clone'" style="margin:0 0 6px;">
-                当前：{{ profileBoundVoice.audio_filename || '（无参考音频）' }}
+            <div v-if="personaAssistOpen" class="sheet-persona-body">
+              <p class="step-hint" style="margin:0 0 10px;">
+                读取 AstrBot 人格 prompt 自动生成下方第 1~5 步草稿，保存后才会生效；运行时不读人格，不增加延迟。此处模型同时用于第 2 步「AI 优化」。
               </p>
-              <template v-else>
-                <p class="step-hint" style="margin:0 0 6px;">
-                  尚未绑定克隆音色：在这里上传或选一个文件，会创建新克隆音色并绑定到本档案。
-                </p>
-                <input type="text" v-model="profileNewCloneId" class="text-input" style="margin-bottom:8px;"
-                  placeholder="新音色 ID（留空 = 用档案名）">
+              <div class="form-grid sheet-persona-grid">
+                <div class="control-group">
+                  <label class="control-label">人格</label>
+                  <select v-model="personaPick" class="select-input">
+                    <option value="">选择人格...</option>
+                    <option v-for="p in personas" :key="p.persona_id" :value="p.persona_id">{{ p.name }}（{{ p.prompt_length }} 字）</option>
+                  </select>
+                </div>
+                <div class="control-group">
+                  <label class="control-label">生成 / 优化模型</label>
+                  <select v-model="providerPick" class="select-input" :title="providerPick || defaultProviderLabel">
+                    <option value="">{{ defaultProviderLabel }}</option>
+                    <option v-for="p in providers" :key="p.id" :value="p.id">{{ p.id }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="freeform-actions" style="margin-top:10px;">
+                <button type="button" class="btn-primary btn-small" @click="compileFromPersona" :disabled="compiling || personas.length === 0">
+                  {{ compiling ? '生成中…' : '从人格生成草稿并填入' }}
+                </button>
+                <span v-if="personas.length === 0" class="step-hint" style="margin:0;">未读到 AstrBot 人格，也可先在上方选模型配合第 2 步 AI 优化或手动填写</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-step">
+            <div class="step-num">1</div>
+            <div class="step-body">
+              <div class="step-head">基础信息与头像</div>
+              <div class="form-grid">
+                <div class="control-group">
+                  <label class="control-label">档案名</label>
+                  <input type="text" v-model="profileForm.name" class="text-input" placeholder="如：森林·软萌直率音">
+                </div>
+                <div class="control-group">
+                  <label class="control-label">预置音色 <em class="field-note">默认模式使用，留空 = 跟随会话</em></label>
+                  <select v-model="profileForm.voice" class="select-input">
+                    <option value="">不绑定（跟随会话）</option>
+                    <option v-for="v in BUILTIN_VOICES" :key="v.id" :value="v.id">{{ v.label }}</option>
+                  </select>
+                </div>
+
+                <div class="control-group full-width">
+                  <label class="control-label">对应 AstrBot 人格 <em class="field-note">可选，标识此档案关联的 AstrBot 人格</em></label>
+                  <select v-model="profileForm.source_persona_id" class="select-input">
+                    <option value="">未配置</option>
+                    <option
+                      v-if="profileForm.source_persona_id && !personas.some(p => p.persona_id === profileForm.source_persona_id)"
+                      :value="profileForm.source_persona_id"
+                    >{{ profileForm.source_persona_id }}（原绑定）</option>
+                    <option v-for="p in personas" :key="p.persona_id" :value="p.persona_id">{{ p.name || p.persona_id }}</option>
+                  </select>
+                </div>
+
+                <div class="control-group full-width">
+                  <label class="control-label">人物头像 <em class="field-note">可选，无头像卡片留空（png/jpg/webp ≤ 3MB）</em></label>
+                  <div class="avatar-upload-row">
+                    <label class="btn-small avatar-file-btn">
+                      <span v-html="icon('upload')"></span>
+                      <span>{{ avatarBusy ? '上传中…' : (profileForm.avatar_b64 ? '更换头像' : '上传头像') }}</span>
+                      <input type="file" accept=".png,.jpg,.jpeg,.webp" @change="onProfileAvatarChange" :disabled="avatarBusy" style="display:none;">
+                    </label>
+                    <button v-if="profileForm.avatar_b64" type="button" class="btn-small" :disabled="avatarBusy" @click="removeProfileAvatar">移除头像</button>
+                    <span class="step-hint" style="margin:0;">{{ profileForm.avatar_filename || '未设置头像' }}</span>
+                  </div>
+                </div>
+
+                <div class="control-group full-width">
+                  <label class="control-label">可用模式 <em class="field-note">不勾 = 不限制</em></label>
+                  <div class="mode-chips">
+                    <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('default') >= 0 }" @click="toggleProfileMode('default')">默认（预置音色）</button>
+                    <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('clone') >= 0 }" @click="toggleProfileMode('clone')">克隆</button>
+                    <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('design') >= 0 }" @click="toggleProfileMode('design')">设计</button>
+                    <button type="button" class="mode-chip" :class="{ on: profileForm.modes.indexOf('sing') >= 0 }" @click="toggleProfileMode('sing')">唱歌</button>
+                  </div>
+                  <label class="lock-row">
+                    <input type="checkbox" v-model="profileLockMode" @change="onProfileLockChange">
+                    <span>强制使用指定输出模式</span>
+                    <select v-if="profileLockMode" v-model="profileForm.tts_mode" class="select-input lock-select">
+                      <option v-for="m in lockModeOptions" :key="m" :value="m">{{ modeLabel(m) }}</option>
+                    </select>
+                  </label>
+                  <p class="step-hint" style="margin:6px 0 0;">
+                    可用模式决定这个档案出现在哪些切换列表（/voiceclone、/voicedesign、会话页选档案）。不勾「强制」时，输出模式由当前会话决定。
+                  </p>
+                </div>
+
+                <div class="control-group full-width" v-if="profileNeedsCloneAudio">
+                  <label class="control-label">克隆参考音频 <em class="field-note">克隆模式直接读取本档案音频</em></label>
+                  <div class="clone-audio-current" v-if="profileForm.clone_audio_path">
+                    <span>当前文件：<b>{{ profileForm.clone_audio_filename || profileForm.clone_audio_path }}</b></span>
+                    <span v-if="profileForm.has_clone_audio === false" class="badge badge-warn">文件缺失</span>
+                    <button type="button" class="btn-small" style="margin-left:auto;" @click="clearProfileCloneAudio">清除</button>
+                  </div>
+                  <div class="avatar-upload-row">
+                    <label class="btn-small avatar-file-btn">
+                      <span v-html="icon('upload')"></span>
+                      <span>选择本地音频</span>
+                      <input type="file" accept=".mp3,.wav" @change="onProfileCloneFileChange" :disabled="profileCloneBusy" style="display:none;">
+                    </label>
+                    <button type="button" class="btn-small" :disabled="profileCloneBusy || !profileCloneFile" @click="uploadProfileCloneAudio">
+                      {{ profileCloneBusy ? '处理中…' : '上传并绑定' }}
+                    </button>
+                    <span class="step-hint" style="margin:0;">{{ profileCloneFile ? profileCloneFile.name : '支持 mp3 / wav，≤ 20MB' }}</span>
+                  </div>
+                  <div class="freeform-actions" v-if="profileAudioFiles.length">
+                    <select v-model="profilePickPath" class="select-input" style="min-width:220px;flex:1;">
+                      <option value="">或选择服务器已有音频…</option>
+                      <option v-for="f in profileAudioFiles" :key="f.path" :value="f.path">
+                        {{ f.filename }}{{ f.used_by ? '（已用于 ' + f.used_by + '）' : '（未绑定）' }}
+                      </option>
+                    </select>
+                    <button type="button" class="btn-small" :disabled="profileCloneBusy || !profilePickPath" @click="bindProfileCloneFile">
+                      选用此文件
+                    </button>
+                  </div>
+                </div>
+
+                <div class="control-group full-width">
+                  <label class="control-label">备注 <em class="field-note">只给自己看</em></label>
+                  <input type="text" v-model="profileForm.notes" class="text-input" placeholder="这个档案适合什么场景">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-step">
+            <div class="step-num">2</div>
+            <div class="step-body">
+              <div class="step-head">
+                朗读风格 <span class="chan-tag">决定「怎么念」</span>
+                <div class="step-head-actions">
+                  <button type="button" class="btn-small" @click="openFreeform">从描述填入</button>
+                  <button type="button" class="btn-small" :disabled="polishing" @click="polishProfileText">
+                    <span v-html="icon('sparkles')"></span> {{ polishing ? '优化中…' : 'AI 优化' }}
+                  </button>
+                </div>
+              </div>
+              <p class="step-hint">三个字段按模式各自生效，互不干扰。AI 优化只改写下方已填文字，不新增音频标签。</p>
+              <div v-if="freeformOpen" class="freeform-panel">
+                <textarea v-model="freeformText" rows="3" class="text-input" placeholder="粘贴一段描述或人格片段，例如：说话温柔、语速偏慢、句尾轻轻上扬，像深夜电台主播"></textarea>
+                <div class="freeform-actions">
+                  <button type="button" class="btn-primary btn-small" :disabled="freeformBusy" @click="applyFreeform">{{ freeformBusy ? '解析中…' : '解析并填入' }}</button>
+                  <button type="button" class="btn-small" @click="freeformOpen = false">取消</button>
+                </div>
+              </div>
+              <div class="control-group full-width">
+                <label class="control-label">风格指令 <em class="field-note">预置、克隆模式读取</em></label>
+                <textarea v-model="profileForm.style_hint" rows="3" class="text-input" placeholder="如：温柔治愈的年轻女声，语速偏慢，像深夜电台主播在耳边低语"></textarea>
+              </div>
+              <div class="control-group full-width">
+                <label class="control-label">音色描述 <em class="field-note">设计模式专用：年龄、性别、质感、口音</em></label>
+                <textarea v-model="profileForm.design_description" rows="2" class="text-input" placeholder="设计模式读取；留空 = 回退全局设计描述"></textarea>
+              </div>
+              <div class="control-group full-width">
+                <label class="control-label">克隆风格 <em class="field-note">克隆模式专用，留空回退「风格指令」</em></label>
+                <textarea v-model="profileForm.clone_style_prompt" rows="2" class="text-input" placeholder="克隆模式补充风格，可留空"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-step">
+            <div class="step-num">3</div>
+            <div class="step-body">
+              <div class="step-head">唱歌演绎 <span class="chan-tag">唱歌模式读取</span></div>
+              <div class="control-group full-width">
+                <textarea v-model="profileForm.sing_style" rows="2" class="text-input" placeholder="风格库组名（如 小雪），或直接写演唱描述（如：像哄睡一样轻柔地哼唱，带一点气声）；留空 = 跟随会话"></textarea>
+              </div>
+              <p class="step-hint">/sing -s 可直接用档案名演唱；唱歌仅预置音色，绑定克隆/设计音色时自动回退预置音色。</p>
+            </div>
+          </div>
+
+          <div class="form-step">
+            <div class="step-num">4</div>
+            <div class="step-body">
+              <div class="step-head">
+                参数微调 <span class="chan-tag">按需展开</span>
+                <button type="button" class="btn-small step-toggle" @click="profileAdvanced = !profileAdvanced">{{ profileAdvanced ? '收起' : '展开' }}</button>
+              </div>
+              <p class="step-hint" v-if="!profileAdvanced">
+                当前：情感 {{ profileForm.emotion || '跟随会话' }} · 语速 {{ profileForm.speed || '跟随会话' }} · 音高 {{ profileForm.pitch || '跟随会话' }}
+              </p>
+              <div class="form-grid" v-if="profileAdvanced">
+                <div class="control-group">
+                  <label class="control-label">情感</label>
+                  <input type="text" v-model="profileForm.emotion" class="text-input" placeholder="留空 = 跟随会话">
+                </div>
+                <div class="control-group">
+                  <label class="control-label">语速 <em class="field-note">0.5~2</em></label>
+                  <input type="number" step="0.05" min="0.5" max="2" v-model="profileForm.speed" class="text-input" placeholder="不覆盖">
+                </div>
+                <div class="control-group">
+                  <label class="control-label">音高 <em class="field-note">-12~12</em></label>
+                  <input type="number" step="1" min="-12" max="12" v-model="profileForm.pitch" class="text-input" placeholder="不覆盖">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-step">
+            <div class="step-num">5</div>
+            <div class="step-body">
+              <div class="step-head">试听文本 <span class="chan-tag">留空用默认自我介绍句</span></div>
+              <div class="control-group full-width">
+                <textarea v-model="profileForm.preview_text" rows="2" class="text-input" placeholder="留空 = 「你好，我是档案名，很高兴认识你。」"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="profile-sheet-foot">
+          <div class="sheet-foot-left">
+            <template v-if="editingIsExisting">
+              <template v-if="profileDeleteId === profileForm.id">
+                <button type="button" class="btn-danger-small" @click="deleteEditingProfile">确认删除档案</button>
+                <button type="button" class="btn-small" @click="profileDeleteId = ''">取消</button>
               </template>
-              <div class="freeform-actions">
-                <input type="file" accept=".mp3,.wav" @change="onProfileCloneFileChange">
-                <button class="btn-small" :disabled="profileCloneBusy" @click="uploadProfileCloneAudio">
-                  {{ profileCloneBusy ? '处理中…' : (boundCloneVoice ? '上传替换' : '上传并创建') }}
-                </button>
-              </div>
-              <div class="freeform-actions">
-                <select v-model="profilePickPath" class="select-input" style="min-width:240px;">
-                  <option value="">选择已有文件…</option>
-                  <option v-for="f in profileAudioFiles" :key="f.path" :value="f.path">
-                    {{ f.filename }}{{ f.used_by ? '（已用于 ' + f.used_by + '）' : '（未绑定）' }}
-                  </option>
-                </select>
-                <button class="btn-small" :disabled="profileCloneBusy || !profilePickPath" @click="bindProfileCloneFile">
-                  {{ profileCloneBusy ? '处理中…' : (boundCloneVoice ? '改用这个文件' : '用这个文件创建') }}
-                </button>
-              </div>
-            </div>
-
-            <div class="control-group full-width" v-if="profileNeedsDesignVoice">
-              <label class="control-label">设计音色 <em class="field-note">创建后绑定到本档案</em></label>
-              <p class="step-hint" v-if="profileBoundVoice && profileBoundVoice.type === 'design'" style="margin:0 0 6px;">
-                当前绑定：{{ profileBoundVoice.name || profileBoundVoice.id }}。在这里可另建一个新设计音色并换绑。
-              </p>
-              <p class="step-hint" v-else style="margin:0 0 6px;">
-                用第 2 步的「音色描述」创建新设计音色并绑定到本档案。
-              </p>
-              <div class="freeform-actions">
-                <input type="text" v-model="profileNewDesignId" class="text-input" style="min-width:240px;"
-                  placeholder="新音色 ID（留空 = 用档案名）">
-                <button class="btn-small" :disabled="profileDesignBusy" @click="createDesignVoice">
-                  {{ profileDesignBusy ? '处理中…' : '创建设计音色' }}
-                </button>
-              </div>
-            </div>
-
-            <div class="control-group full-width">
-              <label class="control-label">备注 <em class="field-note">只给自己看</em></label>
-              <input type="text" v-model="profileForm.notes" class="text-input" placeholder="这个档案适合什么场景">
-            </div>
+              <button v-else type="button" class="btn-danger-small" @click="deleteEditingProfile">
+                <span v-html="icon('trash')"></span> 删除档案
+              </button>
+            </template>
+          </div>
+          <div class="sheet-foot-right">
+            <button type="button" class="btn-small" :disabled="previewingId === (profileForm.id || '__draft__')" @click="previewProfileCard(profileForm)">
+              ▶ {{ previewingId === (profileForm.id || '__draft__') ? '试听中…' : '试听草稿' }}
+            </button>
+            <button
+              v-if="(profileForm.sing_style || '').trim() || profileForm.modes.indexOf('sing') >= 0"
+              type="button"
+              class="btn-small"
+              :disabled="previewingId === ((profileForm.id || '__draft__') + ':sing')"
+              @click="previewProfileCard(profileForm, 'sing')"
+            >
+              ▶ {{ previewingId === ((profileForm.id || '__draft__') + ':sing') ? '试唱中…' : '试唱草稿' }}
+            </button>
+            <button type="button" class="btn-small" @click="closeEditor">取消</button>
+            <button type="button" class="btn-primary" @click="saveProfile"><span v-html="icon('save')"></span> 保存档案</button>
           </div>
         </div>
-      </div>
-
-      <div class="form-step">
-        <div class="step-num">2</div>
-        <div class="step-body">
-          <div class="step-head">
-            朗读风格 <span class="chan-tag">决定「怎么念」</span>
-            <button class="btn-small step-toggle" @click="openFreeform">从一段描述填入</button>
-          </div>
-          <p class="step-hint">直接用自然语言写就行。三个字段按音色类型各自生效，填错类型不影响其他类型。</p>
-          <div v-if="freeformOpen" class="freeform-panel">
-            <textarea v-model="freeformText" rows="4" class="text-input" placeholder="粘贴一段描述或人格片段，例如：说话温柔、语速偏慢、句尾轻轻上扬，像深夜电台主播"></textarea>
-            <div class="freeform-actions">
-              <button class="btn-primary btn-small" :disabled="freeformBusy" @click="applyFreeform">{{ freeformBusy ? '解析中…' : '解析并填入' }}</button>
-              <button class="btn-small" @click="freeformOpen = false">取消</button>
-            </div>
-            <p class="step-hint" style="margin:6px 0 0;">只往下面的字段里填，不会保存；参数与试听仍由你确认。</p>
-          </div>
-          <div class="control-group full-width">
-            <label class="control-label">风格指令 <em class="field-note">预置音色、克隆音色读取</em></label>
-            <textarea v-model="profileForm.style_hint" rows="3" class="text-input" placeholder="如：温柔治愈的年轻女声，语速偏慢，像深夜电台主播在耳边低语"></textarea>
-          </div>
-          <div class="control-group full-width">
-            <label class="control-label">音色描述 <em class="field-note">仅设计音色读取</em></label>
-            <textarea v-model="profileForm.design_description" rows="2" class="text-input" placeholder="设计音色专用：描述声音本身的年龄、性别、质感、口音"></textarea>
-          </div>
-          <div class="control-group full-width">
-            <label class="control-label">克隆风格 <em class="field-note">仅克隆音色读取，留空回退「风格指令」</em></label>
-            <textarea v-model="profileForm.clone_style_prompt" rows="2" class="text-input" placeholder="克隆音色专用的补充风格"></textarea>
-          </div>
-        </div>
-      </div>
-
-      <div class="form-step">
-        <div class="step-num">3</div>
-        <div class="step-body">
-          <div class="step-head">音频标签 <span class="chan-tag">决定「句子里插入什么」</span></div>
-          <p class="step-hint">会插到播报正文开头，比如 (温柔) 或 [轻笑] [叹气]。留空则不插入。</p>
-          <div class="control-group full-width">
-            <input type="text" v-model="profileForm.clone_audio_tags" class="text-input" placeholder="(温柔) [轻笑]">
-          </div>
-        </div>
-      </div>
-
-      <div class="form-step">
-        <div class="step-num">4</div>
-        <div class="step-body">
-          <div class="step-head">
-            参数微调 <span class="chan-tag">按需展开</span>
-            <button class="btn-small step-toggle" @click="profileAdvanced = !profileAdvanced">{{ profileAdvanced ? '收起' : '展开' }}</button>
-          </div>
-          <p class="step-hint" v-if="!profileAdvanced">
-            当前：情感 {{ profileForm.emotion || '跟随会话' }} · 语速 {{ profileForm.speed || '跟随会话' }} · 音高 {{ profileForm.pitch || '跟随会话' }}
-          </p>
-          <div class="form-grid" v-if="profileAdvanced">
-            <div class="control-group">
-              <label class="control-label">情感</label>
-              <input type="text" v-model="profileForm.emotion" class="text-input" placeholder="留空 = 跟随会话">
-            </div>
-            <div class="control-group">
-              <label class="control-label">语速 <em class="field-note">0.5~2</em></label>
-              <input type="number" step="0.05" min="0.5" max="2" v-model="profileForm.speed" class="text-input" placeholder="不覆盖">
-            </div>
-            <div class="control-group">
-              <label class="control-label">音高 <em class="field-note">-12~12</em></label>
-              <input type="number" step="1" min="-12" max="12" v-model="profileForm.pitch" class="text-input" placeholder="不覆盖">
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="form-step">
-        <div class="step-num">5</div>
-        <div class="step-body">
-          <div class="step-head">试听 <span class="chan-tag">保存前先听一遍</span></div>
-          <div class="control-group full-width">
-            <label class="control-label">试听文本 <em class="field-note">留空 = 「你好，我是档案名，很高兴认识你。」</em></label>
-            <textarea v-model="profileForm.preview_text" rows="2" class="text-input" placeholder="留空就用默认自我介绍句"></textarea>
-          </div>
-          <div class="freeform-actions" style="margin-top:10px;">
-            <button class="btn-small" @click="previewProfileCard(profileForm)">▶ 试听当前草稿</button>
-            <span class="step-hint" style="margin:0;">用这个档案的音色 + 风格 + 标签合成一次，不写入任何配置</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="profile-editor-foot">
-        <button class="btn-primary" @click="saveProfile"><span v-html="icon('save')"></span> 保存档案</button>
-        <button class="btn-small" @click="editingProfileId = ''; resetProfileForm();">取消</button>
-        <span class="step-hint" style="margin-left:auto;">保存的是上面这些字段；之后改档案，引用它的会话自动同步</span>
       </div>
     </div>
-  </div>
+    </transition>
+  </teleport>
 </div>
 `
   };
-
   const ConfigPage = {
     setup() {
       const config = reactive({});
@@ -2518,6 +2307,10 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
 
     <div v-for="section in sections" :key="section.title" class="card config-section">
       <div class="section-title"><span v-html="icon(section.ic)"></span> {{ section.title }}</div>
+      <div v-if="section.desc" class="config-section-desc">
+        <span>{{ section.desc }}</span>
+        <router-link v-if="section.linkTo" :to="section.linkTo" class="btn-small config-section-link">{{ section.linkText || '前往配置 →' }}</router-link>
+      </div>
       <div class="config-fields">
         <div v-for="field in section.fields" :key="field.key" class="config-field">
           <label class="control-label">{{ field.label }}</label>
@@ -2616,9 +2409,9 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         enable_segmentation: false, enable_voice_polish: false,
         profile_id: '', style_hint: ''
       });
-      // 风格档案（引用式）与当前人格展示
+      // 风格档案（引用式）与人格名称映射
       const profiles = ref([]);
-      const sessionPersona = ref({ persona_id: '', name: '' });
+      const personas = ref([]);
       // 全局默认输出模式：会话未指定时用于档案过滤
       const globalMode = ref('');
       // 三态开关原始值（null=跟随全局）：勾选框只表达 开/关，未改动时回写原始值
@@ -2804,14 +2597,10 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         if (res) profiles.value = res.profiles || [];
       }
 
-      async function loadSessionPersona(uid) {
-        sessionPersona.value = { persona_id: '', name: '' };
-        const res = await apiGet('sessions/persona', { uid: uid });
-        if (res && res.persona_id) {
-          sessionPersona.value = {
-            persona_id: res.persona_id,
-            name: res.name || res.persona_id
-          };
+      async function loadPersonas() {
+        const res = await apiGet('personas');
+        if (res && Array.isArray(res.personas)) {
+          personas.value = res.personas;
         }
       }
 
@@ -2849,7 +2638,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         }
         dirForm.msg = '';
         loadDirectorAssets();
-        loadSessionPersona(uid);
       }
 
       async function applySessionDirector(uid) {
@@ -3028,7 +2816,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         return '默认';
       }
 
-      const registeredVoices = ref([]);
       const searchQuery = ref('');
       const showSearch = ref(false);
 
@@ -3049,28 +2836,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         if (!showSearch.value) searchQuery.value = '';
       }
 
-      const filteredEditVoices = computed(() => {
-        if (editForm.tts_mode === 'default') return BUILTIN_VOICES;
-        const type = editForm.tts_mode === 'design' ? 'design' : 'clone';
-        const custom = registeredVoices.value.filter(
-          v => v.type === type && profileAllowsVoice(v.id, type)
-        );
-        if (custom.length === 0) return [{ id: '', name: '— 无可用音色 —' }];
-        return custom.map(v => ({ id: v.id, name: v.name || v.id }));
-      });
-
-      // 档案声明决定音色可用性：无绑定档案或任一档案允许该模式即通过
-      function profileAllowsVoice(voiceId, mode) {
-        const bound = profiles.value.filter(
-          p => String(p.voice || '').trim() === String(voiceId || '').trim()
-        );
-        if (!bound.length) return true;
-        return bound.some(p => {
-          const modes = Array.isArray(p.modes) ? p.modes : [];
-          return modes.length === 0 || modes.indexOf(mode) >= 0;
-        });
-      }
-
       const effectiveMode = computed(() => editForm.tts_mode || globalMode.value || 'default');
 
       const visibleProfiles = computed(() => {
@@ -3086,35 +2851,33 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
         () => profiles.value.length - visibleProfiles.value.length
       );
 
+      const selectedProfilePersona = computed(() => {
+        const pid = (editForm.profile_id || '').trim();
+        if (!pid) return '未配置';
+        const prof = (profiles.value || []).find(x => x && x.id === pid);
+        const personaId = prof && prof.source_persona_id ? String(prof.source_persona_id).trim() : '';
+        if (!personaId) return '未配置';
+        const hit = (personas.value || []).find(p => p && p.persona_id === personaId);
+        return (hit && hit.name) ? hit.name : personaId;
+      });
+
       function loadGlobalMode() {
         apiGet('config').then(res => {
           if (res && res.config) globalMode.value = res.config.tts_output_mode || '';
         });
       }
 
-      watch(() => editForm.tts_mode, () => {
-        const list = filteredEditVoices.value;
-        if (list.length > 0 && !list.find(v => v.id === editForm.voice)) {
-          editForm.voice = list[0].id;
-        }
-      });
-
-      async function loadRegisteredVoices() {
-        const res = await apiGet('voices');
-        if (res && res.all) registeredVoices.value = res.all;
-      }
-
-      onMounted(() => { loadSessions(); loadRegisteredVoices(); loadDirectorAssets(); loadProfiles(); loadGlobalMode(); });
+      onMounted(() => { loadSessions(); loadDirectorAssets(); loadProfiles(); loadPersonas(); loadGlobalMode(); });
 
       return {
         sessions, loading, editingUid, editForm,
         searchQuery, showSearch, filteredSessions, sessionCount,
         loadSessions, startEdit, cancelEdit, saveSession, resetSession,
-        deleteSession, formatMode, toggleSearch, EMOTIONS, FORMATS,
-        BUILTIN_VOICES, filteredEditVoices, icon, directorInfo,
+        deleteSession, formatMode, toggleSearch, FORMATS,
+        icon, directorInfo,
         directorMeta, dirForm, editDirector, directorSummaries,
         applySessionDirector, clearSessionDirector, refreshDirectorSection,
-        profiles, sessionPersona, loadProfiles, loadSessionPersona, profileName,
+        profiles, loadProfiles, profileName, selectedProfilePersona,
         visibleProfiles, hiddenProfileCount, effectiveMode
       };
     },
@@ -3192,14 +2955,6 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
             </p>
           </div>
           <div class="control-group">
-            <label class="control-label">当前人格</label>
-            <input type="text" :value="sessionPersona.name || '（未绑定人格）'" class="text-input" disabled>
-          </div>
-          <div class="control-group full-width">
-            <label class="control-label">风格提示（绑定档案后档案优先）</label>
-            <input type="text" v-model="editForm.style_hint" class="text-input" placeholder="留空 = 用档案 / 全局；如：温柔甜美">
-          </div>
-          <div class="control-group">
             <label class="control-label">模式</label>
             <select v-model="editForm.tts_mode" class="select-input">
               <option value="default">默认</option>
@@ -3208,23 +2963,18 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAY
             </select>
           </div>
           <div class="control-group">
-            <label class="control-label">音色</label>
-            <select v-model="editForm.voice" class="select-input">
-              <option v-for="v in filteredEditVoices" :key="v.id" :value="v.id">{{ v.name }}</option>
-            </select>
-          </div>
-          <div class="control-group">
-            <label class="control-label">情感</label>
-            <select v-model="editForm.emotion" class="select-input">
-              <option value="">自动</option>
-              <option v-for="e in EMOTIONS" :key="e" :value="e">{{ e }}</option>
-            </select>
+            <label class="control-label">档案源自人格</label>
+            <input type="text" :value="selectedProfilePersona" class="text-input" disabled>
           </div>
           <div class="control-group">
             <label class="control-label">格式</label>
             <select v-model="editForm.format" class="select-input">
               <option v-for="f in FORMATS" :key="f" :value="f">{{ f.toUpperCase() }}</option>
             </select>
+          </div>
+          <div class="control-group full-width">
+            <label class="control-label">风格提示（绑定档案后档案优先）</label>
+            <input type="text" v-model="editForm.style_hint" class="text-input" placeholder="留空 = 用档案 / 全局；如：温柔甜美">
           </div>
           <div class="control-group">
             <label class="control-label">语速: <span class="slider-value">{{ editForm.speed.toFixed(1) }}</span></label>
