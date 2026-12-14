@@ -18,8 +18,8 @@ from typing import Optional
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
-from astrbot.api.message_components import Record
 
+from ..core.adaptive_tts import CONTENT_LLM_REPLY
 from ..core.segmentation import (
     BUNDLED,
     DROP,
@@ -30,7 +30,9 @@ from ..core.segmentation import (
     plan_segments,
     resolve_delivery,
 )
+from ..core.synthesis_request import TTSRequest
 from ..core.text_utils import strip_markdown_symbols, strip_tts_tags
+from ._helpers import send_audio
 
 
 def _emotion_override(plugin, uset: dict, text: str) -> Optional[str]:
@@ -46,7 +48,7 @@ async def _polish(plugin, uid: str, text: str, polish_enabled: bool) -> str:
     """按开关执行 LLM 润色；关闭或润色失败（内部回退）均返回安全文本。"""
     if not polish_enabled:
         return text
-    return await plugin._polish_text_with_llm(text, uid)
+    return await plugin._prepare_tts_text(text, uid, CONTENT_LLM_REPLY)
 
 
 async def _synthesize(
@@ -54,10 +56,13 @@ async def _synthesize(
 ) -> Optional[Path]:
     """TTS 合成（不含润色），失败返回 None（不抛出）。情感检测基于原文。"""
     try:
-        return await plugin._do_tts(
-            tts_text,
-            uid,
-            emotion_override=_emotion_override(plugin, uset, emo_base_text),
+        return await plugin._synthesize(
+            TTSRequest(
+                text=tts_text,
+                uid=uid,
+                content_type=CONTENT_LLM_REPLY,
+                emotion_override=_emotion_override(plugin, uset, emo_base_text),
+            )
         )
     except Exception as e:
         logger.warning("MiMO TTS: segment TTS failed: %s", e)
@@ -102,9 +107,7 @@ async def _synthesize_and_send(
         await event.send(MessageChain().message(strip_tts_tags(tts_text)))
     audio = await _synthesize(plugin, uid, uset, tts_text, text)
     if audio:
-        chain = MessageChain()
-        chain.chain.append(Record.fromFileSystem(str(audio)))
-        await event.send(chain)
+        await send_audio(event, audio)
         logger.info(
             "MiMO TTS: segment voice sent via=event.send chars=%d polished=%s "
             "with_text=%s",
@@ -139,9 +142,7 @@ async def _send_pending_voices(
             )
             audio = await _synthesize(plugin, uid, uset, tts_text, tts_text)
             if audio:
-                chain = MessageChain()
-                chain.chain.append(Record.fromFileSystem(str(audio)))
-                await event.send(chain)
+                await send_audio(event, audio)
                 logger.info(
                     "MiMO TTS: bg segment voice sent via=event.send "
                     "index=%d chars=%d",

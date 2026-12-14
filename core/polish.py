@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from astrbot.api import logger
 
 from .text_utils import strip_markdown_symbols
@@ -50,7 +52,7 @@ POLISH_PROMPT_DEFAULT = (
 
 
 async def polish_text_with_llm(plugin, text: str, uid: str) -> str:
-    """调用 LLM 为文本注入 MiMO 音频标签；失败返回原文。"""
+    """调用 LLM 为文本注入 MiMO 音频标签；失败或超时返回原文。"""
     provider_id = plugin.config.polish_llm_provider
     if not provider_id:
         try:
@@ -67,12 +69,22 @@ async def polish_text_with_llm(plugin, text: str, uid: str) -> str:
     if not prompt_tpl:
         prompt_tpl = POLISH_PROMPT_DEFAULT
     prompt = prompt_tpl.replace("{text}", text)
-    try:
+
+    async def _call() -> str:
         resp = await plugin.context.llm_generate(
             chat_provider_id=provider_id,
             prompt=prompt,
         )
-        polished = strip_markdown_symbols(resp.completion_text or "")
+        return strip_markdown_symbols(resp.completion_text or "")
+
+    # prompt 层的「不要思考」约束对推理型模型无效，只能靠看门狗兜住：
+    # 迟到几十秒的语音比不润色的语音体验更差。
+    timeout = plugin.config.polish_timeout
+    try:
+        if timeout > 0:
+            polished = await asyncio.wait_for(_call(), timeout=timeout)
+        else:
+            polished = await _call()
         if polished:
             logger.info(
                 "MiMO TTS: voice polish applied, %d chars -> %d chars",
@@ -80,6 +92,11 @@ async def polish_text_with_llm(plugin, text: str, uid: str) -> str:
                 len(polished),
             )
             return polished
+    except asyncio.TimeoutError:
+        logger.warning(
+            "MiMO TTS: voice polish timeout after %ss, falling back to original",
+            timeout,
+        )
     except Exception as e:
         logger.warning("MiMO TTS: voice polish failed: %s", e)
     return text

@@ -13,6 +13,11 @@ from typing import TYPE_CHECKING, Optional
 
 from astrbot.api import logger
 
+from ..core.adaptive_tts import (
+    CONTENT_LLM_REPLY,
+    should_warn_double_polish,
+    valves_for,
+)
 from ..core.constants import MIMO_VOICE_LIST
 from ..core.director_composer import apply_director_to_prompt, director_state_label
 from ..core.style_lib import (
@@ -23,6 +28,7 @@ from ..core.style_lib import (
     style_words_to_hint,
 )
 from ..core.text_utils import log_tts_text, strip_markdown_symbols
+from ..core.voice_profile import apply_voice_profile
 from ..tts.mimo_provider import MiMOProvider
 from ..tts.prompt_builder import build_control_prompt
 from .sing import prepare_sing
@@ -66,6 +72,39 @@ def merge_prompt_parts(*parts: Optional[str]) -> str:
     return "，".join(merged)
 
 
+_BRACKET_TAG_RE = re.compile(r"(\[[^\[\]]+\]|【[^【】]+】|\([^()]+\)|（[^（）]+）)")
+
+
+def apply_clone_audio_tags(text: str, audio_tags: str) -> str:
+    """将克隆音色音频标签注入 assistant 播报文本开头。
+
+    MiMo-V2.5-TTS 规范要求音频标签控制落在 assistant 消息内容中，
+    而非 user 自然语言控制通道：
+    - 已带括号的标签（如 ``[轻笑]``、``(温柔)``）按原样前置；
+    - 裸词（如 ``温柔 甜美``）包装为 ``(温柔 甜美)`` 前置；
+    - 若文本已以相同前缀开头则跳过，避免重复叠加。
+    """
+    raw_tags = str(audio_tags or "").strip()
+    if not raw_tags or not text:
+        return text
+
+    bracketed = [m.group(1).strip() for m in _BRACKET_TAG_RE.finditer(raw_tags)]
+    remainder = _BRACKET_TAG_RE.sub(" ", raw_tags)
+    remainder = re.sub(r"[，、,]+", " ", remainder)
+    remainder = re.sub(r"\s+", " ", remainder).strip()
+
+    pieces: list[str] = []
+    if remainder:
+        pieces.append(f"({remainder})")
+    pieces.extend(bracketed)
+    prefix = "".join(pieces)
+    if not prefix:
+        return text
+    if text.lstrip().startswith(prefix):
+        return text
+    return f"{prefix}{text}"
+
+
 class TTSSynthesizer:
     """Orchestrates TTS synthesis: voice resolution, mode switching, prompt building."""
 
@@ -77,6 +116,8 @@ class TTSSynthesizer:
         # 歌词润色回调（main.py 注入 _polish_lyrics_with_llm）：
         # None 或配置开关关闭时零影响（sing-mode-feature.md §4.3）
         self.lyrics_polisher = None
+        # 流式首音落盘文件（provider 首片回调产出）；非流式恒 None
+        self.last_first_audio: Optional[Path] = None
 
     @property
     def provider(self) -> Optional[MiMOProvider]:
@@ -270,7 +311,7 @@ class TTSSynthesizer:
         """
         if uset is None:
             uset = get_user_settings(uid)
-        style = self._config.style_hint
+        style = str(uset.get("style_hint") or self._config.style_hint or "")
         return build_control_prompt(
             emotion=emotion_override
             if emotion_override is not None
@@ -352,16 +393,18 @@ class TTSSynthesizer:
         style_prompt: Optional[str] = None,
         audio_tags: Optional[str] = None,
     ) -> str:
-        """Build clone-specific prompt with style and audio tags.
+        """Build clone-specific user-role natural language style prompt.
 
         ``style_prompt`` 为已解析的克隆风格控制文本（调用方
         ``resolve_clone_style_prompt`` 已处理 override > per-voice > 全局
-        的回退链）；缺省（None）时回退读全局 clone_style_prompt，与旧
-        调用行为一致；显式传空字符串表示"无风格增强"（零追加）。
+        的回退链）；缺省（None）时回退读全局 clone_style_prompt，显式传空
+        字符串表示"无风格增强"（零追加）。
 
-        ``audio_tags`` 同理（``resolve_clone_audio_tags`` 已处理
-        override > per-voice > 全局；缺省 None 读全局，显式空 = 零标签）。
+        ``audio_tags`` 保留参数仅为向后兼容：按 MiMo-V2.5-TTS 规范，音频标签
+        控制应注入 assistant 播报文本（见 ``apply_clone_audio_tags``），不再写入
+        user 控制指令。
         """
+        del audio_tags
         if style_prompt is None:
             style_prompt = self._config.clone_style_prompt
         style_prompt = str(style_prompt or "").strip()
@@ -404,18 +447,8 @@ class TTSSynthesizer:
                         style_prompt, "参考示例：" + "；".join(examples)
                     )
                     logger.info("MiMO TTS: clone style examples matched: %s", examples)
-        if audio_tags is None:
-            audio_tags = self._config.clone_audio_tags
-        audio_tags = str(audio_tags or "").strip()
 
-        tag_prompt = ""
-        if audio_tags:
-            normalized_tags = re.sub(r"[，、]+", " ", audio_tags)
-            normalized_tags = re.sub(r"\s+", " ", normalized_tags).strip()
-            if normalized_tags:
-                tag_prompt = f"音频标签：{normalized_tags}"
-
-        return merge_prompt_parts(base_prompt, style_prompt, tag_prompt)
+        return merge_prompt_parts(base_prompt, style_prompt)
 
     def resolve_clone_audio_path(self, raw_path: str) -> Path:
         """Resolve reference audio path with path traversal protection."""
@@ -476,13 +509,32 @@ class TTSSynthesizer:
         format_override: Optional[str] = None,
         emotion_override: Optional[str] = None,
         settings_override: Optional[dict] = None,
+        content_type: str = CONTENT_LLM_REPLY,
     ) -> Optional[Path]:
-        """Run TTS and return the audio file path."""
+        """Run TTS and return the audio file path.
+
+        ``content_type`` 只用于查 §4.2 适用矩阵（导演等阀门），
+        合成层不据此推断触发来源。
+        """
+        valves = valves_for(content_type)
         provider = self.ensure_provider()
         if not provider:
             raise RuntimeError("API Key 未配置。请在配置中设置 api_key。")
 
         uset = get_user_settings(uid)
+        # 风格档案层：会话引用 profile_id 时档案字段覆盖会话字段，改档案即
+        # 同步到所有引用它的会话；下一行的单次 override 仍高于档案。
+        profile_id = str(uset.get("profile_id", "") or "").strip()
+        if profile_id:
+            profile = self._config.get_voice_profile(profile_id)
+            if profile:
+                uset = apply_voice_profile(uset, profile)
+            else:
+                logger.warning(
+                    "MiMO TTS: session %s references missing profile %s",
+                    uid,
+                    profile_id,
+                )
         if settings_override:
             uset: dict = {**uset, **settings_override}
         prompt = self.build_prompt(
@@ -560,10 +612,16 @@ class TTSSynthesizer:
                     style_prompt=self.resolve_clone_style_prompt(
                         voice_id, uset.get("clone_style_prompt")
                     ),
-                    audio_tags=self.resolve_clone_audio_tags(
-                        voice_id, uset.get("clone_audio_tags")
-                    ),
                 )
+                clone_tags = self.resolve_clone_audio_tags(
+                    voice_id, uset.get("clone_audio_tags")
+                )
+                if clone_tags:
+                    final_text = apply_clone_audio_tags(final_text, clone_tags)
+                    logger.info(
+                        "MiMO TTS: clone audio tags applied to assistant text: %s",
+                        clone_tags,
+                    )
             elif mode == "design":
                 design_description = self.resolve_design_description(
                     uid, get_user_settings, uset.get("design_description")
@@ -622,12 +680,16 @@ class TTSSynthesizer:
                 prompt = merge_prompt_parts(design_description, prompt)
                 # 官方 voicedesign 智能润色参数（仅设计模式生效）；
                 # 与插件 LLM 润色同时开启时提示二选一，避免双重润色
+                if should_warn_double_polish(
+                    mode,
+                    self._config.optimize_text_preview,
+                    self._config.enable_voice_polish,
+                ):
+                    logger.warning(
+                        "MiMO TTS: optimize_text_preview 与 LLM 音色润色同时开启，"
+                        "可能双重润色，建议在配置中二选一"
+                    )
                 if self._config.optimize_text_preview:
-                    if self._config.enable_voice_polish:
-                        logger.warning(
-                            "MiMO TTS: optimize_text_preview 与 LLM 音色润色同时开启，"
-                            "可能双重润色，建议在配置中二选一"
-                        )
                     logger.info(
                         "MiMO TTS: optimize_text_preview=true (voicedesign 官方润色)"
                     )
@@ -650,7 +712,7 @@ class TTSSynthesizer:
 
         # 导演模式（§16.10 / P3b）：default + clone + 唱歌（唱歌强制 default）；
         # design 仍排除（user=音色身份，见 §16.2）。开关关闭时零改动。
-        if mode in ("default", "clone") and self._config.director_enabled:
+        if valves[1] and mode in ("default", "clone") and self._config.director_enabled:
             before = prompt
             prompt = apply_director_to_prompt(
                 prompt,
@@ -669,6 +731,24 @@ class TTSSynthesizer:
         stream_flag = uset.get("tts_stream_synthesis")
         if stream_flag is None:
             stream_flag = self._config.tts_stream_synthesis
+        use_stream = bool(stream_flag and mode == "default" and not uset.get("sing"))
+
+        tmp_dir = self._data_dir / "temp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        ts = int(time.time() * 1000)
+
+        # 流式首音：首个完整容器分片到达即落盘，由回调方先发出去，
+        # 把首音延迟从「整段合成时长」压到「首片到达时间」。
+        first_audio: Optional[Path] = None
+
+        def _on_first_ready(chunk: bytes, chunk_fmt: str) -> None:
+            nonlocal first_audio
+            path = tmp_dir / f"mimo_{ts}_head.{chunk_fmt or actual_fmt_fallback}"
+            path.write_bytes(chunk)
+            first_audio = path
+
+        actual_fmt_fallback = str(fmt or "wav").lower()
+
         raw = await provider.synthesize(
             text=final_text,
             voice=voice_id or None,
@@ -681,8 +761,9 @@ class TTSSynthesizer:
             optimize_text_preview=(
                 self._config.optimize_text_preview and mode == "design"
             ),
-            use_stream=bool(stream_flag and mode == "default" and not uset.get("sing")),
+            use_stream=use_stream,
             stream_timeout=self._config.stream_tts_timeout,
+            on_first_ready=_on_first_ready if use_stream else None,
         )
         if not raw:
             raise RuntimeError(provider.last_error or "MiMO TTS 合成失败，请查看日志。")
@@ -705,4 +786,5 @@ class TTSSynthesizer:
         ts = int(time.time() * 1000)
         out = tmp_dir / f"mimo_{ts}.{actual_fmt}"
         out.write_bytes(raw)
+        self.last_first_audio = first_audio
         return out

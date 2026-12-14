@@ -6,6 +6,8 @@ from __future__ import annotations
 from astrbot.api.event import AstrMessageEvent, MessageEventResult
 from astrbot.api.message_components import Record
 
+from ..core.adaptive_tts import CONTENT_EXPLICIT_READ, CONTENT_EXPLICIT_SING
+from ..core.synthesis_request import TTSRequest
 from ._helpers import _unquote, parse_mimo_say_options, parse_value_flags
 
 SING_USAGE = (
@@ -52,11 +54,14 @@ async def handle_mimo_say(plugin, event: AstrMessageEvent):
         return
 
     try:
-        audio_path = await plugin._do_tts(
-            text,
-            uid,
-            emotion_override=emo_override,
-            settings_override=overrides or None,
+        audio_path = await plugin._synthesize(
+            TTSRequest(
+                text=text,
+                uid=uid,
+                content_type=CONTENT_EXPLICIT_READ,
+                emotion_override=emo_override,
+                settings_override=overrides or None,
+            )
         )
         if audio_path:
             r = MessageEventResult()
@@ -102,7 +107,14 @@ async def handle_sing(plugin, event: AstrMessageEvent):
         overrides["sing_voice_override"] = sing_voice
 
     try:
-        audio_path = await plugin._do_tts(lyrics, uid, settings_override=overrides)
+        audio_path = await plugin._synthesize(
+            TTSRequest(
+                text=lyrics,
+                uid=uid,
+                content_type=CONTENT_EXPLICIT_SING,
+                settings_override=overrides,
+            )
+        )
         if audio_path:
             r = MessageEventResult()
             r.chain.append(Record.fromFileSystem(str(audio_path)))
@@ -121,7 +133,9 @@ async def handle_ttsraw(plugin, event: AstrMessageEvent):
         return
     uid, _ = plugin._get_event_settings(event)
     try:
-        audio_path = await plugin._do_tts(text, uid)
+        audio_path = await plugin._synthesize(
+            TTSRequest(text=text, uid=uid, content_type=CONTENT_EXPLICIT_READ)
+        )
         if audio_path:
             r = MessageEventResult()
             r.chain.append(Record.fromFileSystem(str(audio_path)))

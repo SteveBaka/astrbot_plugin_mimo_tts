@@ -134,8 +134,8 @@
     "items": {
       "probability": {
         "type": "float",
-        "description": "自动 TTS 触发概率",
-        "hint": "全局开关：0=不触发，1=每次都触发。不通过则跳过润色/分段",
+        "description": "自动配音触发概率",
+        "hint": "勾选出音来源「触发概率掷骰（自动配音）」后生效：0=不触发，1=每次都触发。与「分段语音概率」相乘",
         "default": 0.8,
         "slider": {
           "min": 0.0,
@@ -149,23 +149,19 @@
         "hint": "拦截 LLM 回复生成语音",
         "default": true
       },
-      "smart_auto_tts_mode": {
-        "type": "bool",
-        "description": "智能自适应模式",
-        "hint": "开启后自动回复不再按「触发概率」掷骰，改按「语音输入」触发条件出音；关闭时保持经典概率模式。「自然语言朗读」勾选后与本开关无关、始终生效",
-        "default": false
-      },
       "adaptive_triggers": {
         "type": "list",
-        "description": "智能触发条件（可多选）",
-        "hint": "统一勾选智能能力。①语音输入：需同时开启「智能自适应模式」——用户发语音强制回复语音、纯文字不出音；②自然语言朗读：匹配「用语音说/朗读/念…」等句式直接合成（等同 /mimo_say，不进 LLM/自动钩子），选中即生效不必开智能模式",
+        "description": "出音来源（可多选）",
+        "hint": "输入源 / 出音来源多选，彼此 OR 共存。①语音输入：用户发语音→本条回复强制出音；②自然语言朗读：匹配「用语音说/朗读/念…」句式直接合成（等同 /mimo_say，不进 LLM/自动钩子）；③触发概率掷骰（自动配音）：按「自动配音触发概率」决定本条 LLM 回复是否出音",
         "options": [
           "voice_input",
-          "nl_voice"
+          "nl_voice",
+          "dice"
         ],
         "labels": [
-          "语音输入（需开智能模式；用户发语音→强制出音，纯文字不出）",
-          "自然语言朗读（「用语音说/朗读/念…」→ 直接合成，不进 LLM）"
+          "语音输入（用户发语音→本条回复强制出音）",
+          "自然语言朗读（「用语音说/朗读/念…」→ 直接合成，不进 LLM）",
+          "触发概率掷骰（自动配音）"
         ],
         "default": [
           "voice_input"
@@ -302,6 +298,12 @@
         "hint": "LLM 以专业语音润色专家角色为播报文本添加音频标签（开头 () 风格标签 + 关键处 [] 音频标签，宁缺毋滥）。{text} 为原文占位符；留空用内置新模板",
         "default": "你是一个专业的语音润色专家。请在以下文本中适当添加 MiMO TTS 音频标签，让播报声情并茂。\n规则：\n1. 整体气质用开头风格标签表达，如 (活泼)、(温柔)、(俏皮)、(严肃) 等，只加 1 个，须贴合文本情绪\n2. 在语气起伏处插入 1-3 个音频标签，优先选有感染力的：[轻笑]、[笑]、[叹气]、[深呼吸]、[气声]、[撒娇]、[激动]、[震惊]，句间节奏用 [停顿]；避免整段只有功能性标签\n3. 标签与文本情感一致、宁缺毋滥：没有自然的情绪起伏时不强行添加\n4. 严格保持原文内容一字不变，只增删标签；禁止改写、缩写、扩写、替换任何词语或标点\n5. 输出必须是纯文本：禁止任何 Markdown 格式符号（**加粗**、*斜体*、# 标题、` 代码`、> 引用等），只输出纯文字\n6. 不要添加任何解释、代码围栏或思考过程，第一行即润色结果\n\n原文：{text}"
       },
+      "polish_timeout": {
+        "type": "int",
+        "description": "润色 LLM 超时（秒）",
+        "hint": "润色超过该秒数直接放弃本次润色（降级为原文直接合成），避免推理型模型长时间思考拖慢语音。0=不限制",
+        "default": 8
+      },
       "optimize_text_preview": {
         "type": "bool",
         "description": "官方智能润色（optimize_text_preview）",
@@ -394,6 +396,55 @@
         "description": "NL 唱歌 LLM 工具兜底",
         "hint": "正则快路径未命中的自由措辞（如「来一段小雪唱的」）由 LLM 工具解析演唱；需同时开启「自然语言触发唱歌」。工具合成在后台执行，不阻塞回复",
         "default": false
+      }
+    }
+  },
+  "creative_settings": {
+    "description": "创作型语音",
+    "type": "object",
+    "items": {
+      "creative_enabled": {
+        "type": "bool",
+        "description": "创作型语音（LLM 工具 mimo_story_tts）",
+        "hint": "开启后 AstrBot 工具面板可启用 mimo_story_tts：用户说「用小花的语气读一段睡前小故事」等需要 LLM 先创作内容的请求时，先由 AstrBot LLM 生成正文写入对话历史，再发文字并合成语音。只朗读已有原文请用 /mimo_say",
+        "default": false
+      },
+      "creative_llm_provider": {
+        "type": "string",
+        "description": "创作 LLM Provider",
+        "hint": "留空使用当前会话的对话模型；经 context.llm_generate 产出的正文视为 AstrBot LLM 内容，会写入对话历史",
+        "default": "",
+        "_special": "select_provider"
+      },
+      "creative_prompt": {
+        "type": "text",
+        "description": "创作提示词模板",
+        "hint": "{brief}=用户创作要求、{length}=篇幅说明；留空用内置模板。输出正文不得含 Markdown 符号或解释文字",
+        "default": "你是一位专业的有声内容创作者。请根据用户的要求创作一段适合朗读的文本。\n要求：\n1. 直接输出正文，不要标题、解释、代码围栏或思考过程\n2. 内容口语化、适合耳朵听；用标点控制停顿，不要 Markdown 符号\n3. 开头用一个 (风格) 标签点明整体气质（如 (温柔)）；在语气起伏处插入 0-2 个音频标签（[轻笑]、[叹气]、[气声]、[停顿] 等），宁缺毋滥；除这两类标签外不要出现其它括号\n4. 严格遵守篇幅要求，不要超出\n5. 不要单独写「语气说明」行，语气用标签和叙事本身表达\n\n篇幅：{length}\n用户要求：{brief}"
+      },
+      "creative_max_chars": {
+        "type": "int",
+        "description": "创作正文长度上限（字）",
+        "hint": "截断 LLM 生成正文，避免长文合成成本与延迟；截断不切断标签。允许 50~2000",
+        "default": 220
+      },
+      "creative_inline_tags": {
+        "type": "bool",
+        "description": "创作直出语气标签",
+        "hint": "开启时创作提示词直接产出 (风格) 与 [音频标签]，跳过二次 LLM 润色，省一次往返（默认开）。关闭则恢复「先纯文本、再走润色」的旧链路",
+        "default": true
+      },
+      "creative_cooldown": {
+        "type": "int",
+        "description": "创作语音冷却（秒）",
+        "hint": "同一会话两次触发的最小间隔，防止群里刷屏；0=不限制",
+        "default": 30
+      },
+      "creative_timeout": {
+        "type": "int",
+        "description": "创作 LLM 超时（秒）",
+        "hint": "超时则放弃本次创作与语音，不阻塞对话；0=不限制",
+        "default": 30
       }
     }
   },
@@ -563,6 +614,39 @@
         "type": "text",
         "description": "设计音色风格控制池（JSON）",
         "hint": "‼️ JSON 数组，最外层必须有 [ ]，缺 [ ] 或全角引号会自动修复，仍错则回退空池。每项：name（设计音色 ID，与 /voicegen 登记的 ID 一致）/ description（音色描述，留空=用上方全局 design_voice_description；可直接填本组「风格示例池」的分类名 name 如 温柔甜美，自动启用词表提示+画面感例句）。保存后立即联动生效；本池与风格示例池同为导演模式素材（角色/场景/指导刻画可直接引用）。WebUI 音色管理页同步可观测与行内编辑",
+        "obvious_hint": true,
+        "editor_mode": true,
+        "editor_language": "json",
+        "default": "[]"
+      }
+    }
+  },
+  "persona_settings": {
+    "description": "人格助手与风格档案",
+    "type": "object",
+    "items": {
+      "persona_enabled": {
+        "type": "bool",
+        "description": "启用人格助手",
+        "hint": "在 WebUI 中读取 AstrBot 人格 prompt，一键生成声音风格档案；运行时不读人格，不增加任何延迟",
+        "default": true
+      },
+      "persona_llm_provider": {
+        "type": "string",
+        "description": "编译用 LLM Provider",
+        "hint": "留空 = 跟随当前对话的 Provider",
+        "default": ""
+      },
+      "persona_compile_timeout": {
+        "type": "int",
+        "description": "编译超时（秒）",
+        "hint": "0 = 不限制；编译是按钮触发的一次性动作，建议 15 秒以内",
+        "default": 15
+      },
+      "voice_profiles": {
+        "type": "text",
+        "description": "风格档案池（JSON）",
+        "hint": "‼️ JSON 数组，最外层必须有 [ ]。每项：id / name / style_hint（风格指令，预置与克隆音色用）/ design_description（音色描述，voicedesign 用）/ preview_text（试听文本）/ voice / emotion / speed（0=不覆盖）/ pitch / audio_tags / sing_style / tts_mode / source_persona_id / notes。档案是引用不是拷贝：会话只存 profile_id，改档案即同步所有引用它的会话；优先级 单次请求 > 档案 > 会话字段 > 全局。WebUI 音色页同步可观测与编辑",
         "obvious_hint": true,
         "editor_mode": true,
         "editor_language": "json",

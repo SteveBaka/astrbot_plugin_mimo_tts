@@ -20,6 +20,9 @@ build/
 *.swp
 *.swo
 
+# 开发工具残留：不进 git、不进安装包
+.mimocode/
+
 # Runtime
 config.json
 *.log

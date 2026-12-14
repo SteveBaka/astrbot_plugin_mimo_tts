@@ -14,11 +14,13 @@ v2.4.5 路由：
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from astrbot.api import logger
-from astrbot.api.event import AstrMessageEvent, MessageChain
+from astrbot.api.event import AstrMessageEvent
 from astrbot.api.message_components import Record
 
+from ..core.adaptive_tts import CONTENT_LLM_REPLY
 from ..core.stream_compat import (
     claim_voice_send,
     extract_text_from_llm_response,
@@ -28,8 +30,19 @@ from ..core.stream_compat import (
     text_hash,
     voice_dedup,
 )
+from ..core.synthesis_request import TTSRequest
 from ..core.text_utils import looks_like_hidden_prompt_or_reasoning
+from ._helpers import send_audio
 from .auto_tts import _detect_emotion
+
+
+def _same_audio(a, b) -> bool:
+    """首片与完整音频是否同一份内容（大小相同即视为同片，避免重复发送）。"""
+    try:
+        pa, pb = Path(str(a)), Path(str(b))
+        return pa.exists() and pb.exists() and pa.stat().st_size == pb.stat().st_size
+    except OSError:
+        return False
 
 
 async def _send_voice(
@@ -41,12 +54,26 @@ async def _send_voice(
     polished: bool,
 ) -> None:
     emo_override = _detect_emotion(uset, tts_text)
-    audio_path = await plugin._do_tts(tts_text, uid, emotion_override=emo_override)
-    if not audio_path:
+    audio_path = await plugin._synthesize(
+        TTSRequest(
+            text=tts_text,
+            uid=uid,
+            content_type=CONTENT_LLM_REPLY,
+            emotion_override=emo_override,
+        )
+    )
+    # 流式首音：provider 已先落盘首个完整分片，先发它把首音提前；
+    # 失败或无首片时退回完整音频。首片就是唯一分片时不再补发，
+    # 避免平台收到两条语音。
+    first = getattr(getattr(plugin, "synth", None), "last_first_audio", None)
+    if first and not _same_audio(first, audio_path):
+        if await send_audio(event, first):
+            plugin.synth.last_first_audio = None
+            logger.info("MiMO TTS: stream first-chunk voice sent uid=%s", uid)
+        elif not await send_audio(event, audio_path):
+            return
+    elif not await send_audio(event, audio_path):
         return
-    chain = MessageChain()
-    chain.chain.append(Record.fromFileSystem(str(audio_path)))
-    await event.send(chain)
     logger.info(
         "MiMO TTS: voice sent via=event.send llm_stream=on "
         "uid=%s chars=%d path=%s polish=%s",
@@ -80,10 +107,10 @@ async def handle_llm_response_tts(plugin, event: AstrMessageEvent, resp) -> None
     if not resolve_tts_active(plugin, event, uid):
         logger.info(
             "MiMO TTS: auto TTS inactive on llm_response, skip. "
-            "(auto_tts=%s tts_enabled=%s smart=%s hook=llm_response)",
+            "(auto_tts=%s tts_enabled=%s sources=%s hook=llm_response)",
             plugin.config.get("auto_tts", True),
             uset.get("tts_enabled", True),
-            getattr(plugin.config, "smart_auto_tts_mode", False),
+            plugin.config.adaptive_triggers,
         )
         return
 
@@ -158,7 +185,9 @@ async def handle_llm_response_tts(plugin, event: AstrMessageEvent, resp) -> None
                     "MiMO TTS: voice polish in llm_response, calling LLM..."
                 )
                 plugin.plog.info("Polish", f"LLM 润色触发 uid={uid} (stream)")
-                tts_text = await plugin._polish_text_with_llm(plain, uid)
+                tts_text = await plugin._prepare_tts_text(
+                    plain, uid, CONTENT_LLM_REPLY
+                )
 
             await _send_voice(
                 plugin, event, uid, tts_text, uset, polished=polish_enabled

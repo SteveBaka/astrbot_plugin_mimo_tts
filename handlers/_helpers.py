@@ -6,9 +6,22 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
+from astrbot.api.event import MessageChain
+from astrbot.api.message_components import Record
+
 from ..emotion.emotion_detector import detect_emotion
 
 _TOKEN_RE = re.compile(r'"[^"]*"|\'[^\']*\'|\S+')
+
+
+async def send_audio(event, audio_path) -> bool:
+    """统一发送语音组件；无音频时返回 False。"""
+    if not audio_path:
+        return False
+    chain = MessageChain()
+    chain.chain.append(Record.fromFileSystem(str(audio_path)))
+    await event.send(chain)
+    return True
 
 
 def _unquote(token: str) -> str:

@@ -1,0 +1,178 @@
+# -*- coding: utf-8 -*-
+"""风格档案（Voice Profile）：可复用的声音表现配置，供多个会话引用。
+
+档案只管「声音怎么表现」，不管功能开关（tts_enabled / 分段 / 润色 / 文字
+回传等）——那些留在会话层，避免档案变成半个会话设置。
+
+优先级（高 → 低）：
+    单次请求 override > 档案 > 会话字段 > 全局配置
+
+档案是**引用**而非拷贝：会话只存 ``profile_id``，改档案即同步到所有引用
+它的会话。这正是档案与「一次性套用设置」的区别，也是维护成本的分水岭。
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Optional
+
+# 档案覆盖的声音表现字段；未列出的会话字段不受档案影响。
+# 字段名与合成链路实际读取的键一致（含 clone/design 的 override 键），
+# 这样 apply_voice_profile 直接产生生效值，无需中间映射。
+VOICE_PROFILE_FIELDS: tuple[str, ...] = (
+    "style_hint",
+    "voice",
+    "emotion",
+    "speed",
+    "pitch",
+    "sing_style",
+    "tts_mode",
+    "design_description",
+    "clone_style_prompt",
+    "clone_audio_tags",
+)
+
+# 空值语义：这些值视为「不覆盖」，留给会话/全局决定。
+_SPEED_UNSET = 0
+_PITCH_UNSET = None
+
+
+def _loads_lenient(text: str) -> Any:
+    """JSON 解析，容错首尾非 JSON 噪声（配置编辑器常带说明文字）。"""
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, ValueError):
+        pass
+    start = text.find("[")
+    end = text.rfind("]")
+    if 0 <= start < end:
+        try:
+            return json.loads(text[start : end + 1])
+        except (json.JSONDecodeError, ValueError):
+            return None
+    return None
+
+
+def _num(value: Any, lo: float, hi: float, default: float) -> float:
+    try:
+        return max(lo, min(hi, float(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_voice_profile(entry: Any) -> Optional[dict]:
+    """把单条配置条目归一化为 VoiceProfile 字典；非法返回 None。"""
+    if not isinstance(entry, dict):
+        return None
+    pid = str(entry.get("id", "") or "").strip()
+    if not pid:
+        return None
+
+    speed_raw = entry.get("speed", _SPEED_UNSET)
+    try:
+        speed_val = float(speed_raw)
+    except (TypeError, ValueError):
+        speed_val = float(_SPEED_UNSET)
+    speed = _SPEED_UNSET if speed_val == _SPEED_UNSET else _num(speed_val, 0.5, 2.0, 1.0)
+
+    pitch_raw = entry.get("pitch", _PITCH_UNSET)
+    if pitch_raw is None:
+        pitch = _PITCH_UNSET
+    else:
+        try:
+            pitch = int(round(_num(pitch_raw, -12, 12, 0)))
+        except (TypeError, ValueError):
+            pitch = _PITCH_UNSET
+
+    return {
+        "id": pid,
+        "name": str(entry.get("name", "") or pid).strip()[:50],
+        "style_hint": str(entry.get("style_hint", "") or "").strip()[:800],
+        "design_description": str(entry.get("design_description", "") or "").strip()[
+            :800
+        ],
+        "preview_text": str(entry.get("preview_text", "") or "").strip()[:300],
+        "voice": str(entry.get("voice", "") or "").strip()[:64],
+        "emotion": str(entry.get("emotion", "") or "").strip()[:20],
+        "speed": speed,
+        "pitch": pitch,
+        "clone_style_prompt": str(entry.get("clone_style_prompt", "") or "").strip()[
+            :800
+        ],
+        "clone_audio_tags": str(entry.get("clone_audio_tags", "") or "").strip()[:200],
+        "sing_style": str(entry.get("sing_style", "") or "").strip()[:20],
+        "tts_mode": str(entry.get("tts_mode", "") or "").strip()[:16],
+        "source_persona_id": str(entry.get("source_persona_id", "") or "").strip()[:64],
+        "notes": str(entry.get("notes", "") or "").strip()[:500],
+    }
+
+
+def normalize_voice_profiles(raw: Any) -> list[dict]:
+    """归一化配置 ``voice_profiles``（JSON 字符串或列表）→ list[VoiceProfile]。
+
+    容错：解析失败/非法项跳过，不整体报错。
+    """
+    if isinstance(raw, list):
+        entries = raw
+    elif isinstance(raw, dict):
+        entries = [raw]
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        parsed = _loads_lenient(text)
+        if isinstance(parsed, dict):
+            parsed = [parsed]
+        if not isinstance(parsed, list):
+            return []
+        entries = parsed
+    else:
+        return []
+    profiles = []
+    for entry in entries:
+        p = normalize_voice_profile(entry)
+        if p:
+            profiles.append(p)
+    return profiles
+
+
+def find_voice_profile(profiles: list[dict], profile_id: str) -> Optional[dict]:
+    profile_id = str(profile_id or "").strip()
+    if not profile_id:
+        return None
+    for p in profiles:
+        if p.get("id") == profile_id:
+            return p
+    return None
+
+
+def profile_overrides(profile: Optional[dict]) -> dict:
+    """抽出档案中「真正要覆盖」的字段，空值一律不参与覆盖。"""
+    if not profile:
+        return {}
+    out: dict[str, Any] = {}
+    for key in VOICE_PROFILE_FIELDS:
+        value = profile.get(key)
+        if key == "speed":
+            if value and value != _SPEED_UNSET:
+                out[key] = value
+            continue
+        if key == "pitch":
+            if value is not None and value != _PITCH_UNSET:
+                out[key] = value
+            continue
+        if str(value or "").strip():
+            out[key] = value
+    return out
+
+
+def apply_voice_profile(uset: dict, profile: Optional[dict]) -> dict:
+    """把档案字段套到会话设置上，返回新的 dict（不改入参）。
+
+    档案优先于会话字段——这保证「改档案即同步到所有引用它的会话」。
+    单次请求 override 在调用方合并，天然高于本层。
+    """
+    overrides = profile_overrides(profile)
+    if not overrides:
+        return uset
+    return {**uset, **overrides}

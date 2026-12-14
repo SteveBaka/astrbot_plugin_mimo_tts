@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""自适应自动 TTS 决策（Issue #11）。
+"""自动配音决策与内容类型常量（Issue #15 / 语音链路三层重构）。
 
-优先级（高 → 低）：
-1. ``/sing`` · NL 唱歌（各自钩子 stop_event，不进本决策）
-2. NL 语音朗读（``adaptive_triggers`` 含 ``nl_voice``，不进自动钩子）
-3. 智能模式 adaptive 触发（``smart_auto_tts_mode`` + ``voice_input``）
-4. 经典概率掷骰（``smart_auto_tts_mode=false`` 时）
+三层模型（详见 ``docs/voice-pipeline-refactor.md``）：
+- 输入层：决定内容从哪来（显式朗读 / 显式唱歌 / 创作型 / LLM 回复）。
+- 决策层：本模块，只回答「要不要读」，OR 合成出音来源。
+- 合成层：按内容类型查适用矩阵，不问触发来源。
 
-判定必须同时覆盖 decorate 与 llm_response 两入口：
-- 非流式：``handle_auto_tts`` → ``plugin._should_auto_tts(event, uid)``
-- 流式：``resolve_tts_active`` → 同一函数（事件级缓存一次）
+出音来源（``adaptive_triggers`` / ``parse_trigger_sources``）：
+- ``voice_input``：用户发语音 → 本条 LLM 回复强制出音。
+- ``dice``：按 ``probability`` 概率出音（经典行为，Issue #15 兼容选项）。
+- ``nl_voice``：显式朗读管路开关（独立监听器，不进自动决策）。
+
+非流式 decorate 与流式 llm_response 都走 ``resolve_tts_active`` 事件级缓存，
+保证每条回复只掷一次骰。
 """
 
 from __future__ import annotations
@@ -18,10 +21,52 @@ import random
 import re
 from typing import Any, Iterable
 
-# 统一「智能触发条件」多选项（Dashboard checkbox）
-ADAPTIVE_TRIGGER_CHOICES = ("voice_input", "nl_voice")
+# 出音来源多选项（Dashboard / Studio chips 多选）
+TRIGGER_SOURCE_CHOICES = ("voice_input", "nl_voice", "dice")
+# 兼容旧键名
+ADAPTIVE_TRIGGER_CHOICES = TRIGGER_SOURCE_CHOICES
 # 配置存储：list[str]（兼容旧逗号分隔字符串）
 _ADAPTIVE_SPLIT_RE = re.compile(r"[\s,，、]+")
+
+# 内容类型：合成层适用矩阵的主键（docs/voice-pipeline-refactor.md §4.2）
+CONTENT_EXPLICIT_READ = "explicit_read"
+CONTENT_EXPLICIT_SING = "explicit_sing"
+CONTENT_CREATIVE = "creative"
+CONTENT_LLM_REPLY = "llm_reply"
+CONTENT_TYPES = (
+    CONTENT_EXPLICIT_READ,
+    CONTENT_EXPLICIT_SING,
+    CONTENT_CREATIVE,
+    CONTENT_LLM_REPLY,
+)
+
+# 内容类型 × 合成阀门适用矩阵。
+# 键：内容类型；值：(LLM 潤色, 導演注入, 唱歌編排, 模式路由, Markdown 清洗)
+# explicit_read 保留导演注入：/direct 后接 /mimo_say 是 README 既有用法，
+# 导演只改朗读表现、不改写用户原文，与「显式朗读不润色」不冲突。
+VALVE_MATRIX: dict[str, tuple[bool, bool, bool, bool, bool]] = {
+    CONTENT_EXPLICIT_READ: (False, True, False, True, True),
+    CONTENT_EXPLICIT_SING: (False, True, True, False, False),
+    CONTENT_CREATIVE: (True, True, False, True, True),
+    CONTENT_LLM_REPLY: (True, True, False, True, True),
+}
+
+
+def valves_for(content_type: str) -> tuple[bool, bool, bool, bool, bool]:
+    """返回该内容类型的 (润色, 导演, 唱歌编排, 模式路由, Markdown 清洗)。"""
+    return VALVE_MATRIX.get(content_type, VALVE_MATRIX[CONTENT_LLM_REPLY])
+
+
+def should_warn_double_polish(
+    tts_mode: str, optimize_text_preview: bool, voice_polish_enabled: bool
+) -> bool:
+    """官方 voicedesign 润色与 LLM 音色润色仅在设计模式会叠加。"""
+    return (
+        str(tts_mode).strip().lower() == "design"
+        and bool(optimize_text_preview)
+        and bool(voice_polish_enabled)
+    )
+
 
 # NL 语音朗读白名单（严格句首匹配，避免「我想念你」类误触）
 NL_VOICE_COMMAND_RE = re.compile(
@@ -40,15 +85,24 @@ _NL_CONTENT_MAX = 500
 _NL_CONTENT_MIN = 2
 
 
+def parse_trigger_sources(raw: Any) -> frozenset[str]:
+    """归一化出音来源 → 仅含合法值的 frozenset（兼容旧字符串）。"""
+    return _parse_sources(raw)
+
+
 def parse_adaptive_triggers(raw: Any) -> frozenset[str]:
-    """归一化 adaptive_triggers → 仅含合法触发词的 frozenset。"""
+    """兼容旧函数名的别名。"""
+    return _parse_sources(raw)
+
+
+def _parse_sources(raw: Any) -> frozenset[str]:
     if raw is None:
         return frozenset()
     if isinstance(raw, (list, tuple, set, frozenset)):
         items: Iterable[Any] = raw
     else:
         items = _ADAPTIVE_SPLIT_RE.split(str(raw))
-    allowed = set(ADAPTIVE_TRIGGER_CHOICES)
+    allowed = set(TRIGGER_SOURCE_CHOICES)
     out: set[str] = set()
     for item in items:
         token = str(item or "").strip().lower()
@@ -110,7 +164,7 @@ def match_nl_voice_command(text: Any) -> str | None:
 
 
 def _session_gates_ok(plugin, uid: str) -> bool:
-    """全局 auto_tts + 会话 tts_enabled（与经典路径一致）。"""
+    """全局 auto_tts + 会话 tts_enabled。"""
     if not plugin.config.get("auto_tts", True):
         return False
     settings = plugin._get_user_settings(uid)
@@ -119,45 +173,31 @@ def _session_gates_ok(plugin, uid: str) -> bool:
     return True
 
 
-def nl_voice_enabled(plugin) -> bool:
-    """自然语言朗读是否启用（adaptive_triggers 含 nl_voice）。
-
-    与 smart_auto_tts_mode 正交：勾了就生效，不必先开智能模式。
-    """
-    return "nl_voice" in parse_adaptive_triggers(
-        getattr(plugin.config, "adaptive_triggers", None)
-    )
-
-
-def is_adaptive_voice_force(plugin, event: Any) -> bool:
-    """智能模式 + voice_input 勾选 + 本条为语音输入（强制出音，绕过概率/分段掷骰）。"""
-    if not bool(plugin.config.smart_auto_tts_mode):
-        return False
-    if "voice_input" not in parse_adaptive_triggers(
-        getattr(plugin.config, "adaptive_triggers", None)
-    ):
-        return False
-    return is_voice_input(event)
-
-
-def should_auto_tts(plugin, event: Any, uid: str) -> bool:
-    """统一自动 TTS 决策：decorate / llm_response 共用。"""
-    if not _session_gates_ok(plugin, uid):
-        return False
-
-    smart = bool(plugin.config.smart_auto_tts_mode)
-    if smart:
-        triggers = parse_adaptive_triggers(plugin.config.adaptive_triggers)
-        # 仅 voice_input 影响自动出音；nl_voice 走独立监听器
-        if "voice_input" in triggers:
-            return is_voice_input(event)
-        # 只勾了 nl_voice 或全不勾：自动钩子不出音（不掷骰）
-        return False
-
-    # 经典路径：概率掷骰
+def _dice_hit(plugin) -> bool:
+    """概率出音来源：p<=0 恒不中，p>=1 恒中，否则掷一次。"""
     probability = plugin.config.probability
     if probability <= 0:
         return False
     if probability >= 1:
         return True
     return random.random() < probability
+
+
+def nl_voice_enabled(plugin) -> bool:
+    """显式朗读管路是否启用（出音来源含 nl_voice）。"""
+    return "nl_voice" in parse_trigger_sources(
+        getattr(plugin.config, "adaptive_triggers", None)
+    )
+
+
+def should_auto_tts(plugin, event: Any, uid: str) -> bool:
+    """自动配音决策：出音来源 OR 合成，语音输入与掷骰可共存。"""
+    if not _session_gates_ok(plugin, uid):
+        return False
+
+    sources = parse_trigger_sources(plugin.config.adaptive_triggers)
+    if "voice_input" in sources and is_voice_input(event):
+        return True
+    if "dice" in sources and _dice_hit(plugin):
+        return True
+    return False

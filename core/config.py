@@ -19,6 +19,11 @@ from astrbot.api import logger
 from .constants import SUPPORTED_AUDIO_FORMATS
 from .polish import POLISH_PROMPT_DEFAULT
 from .style_lib import SING_DIRECT_PROMPT_DEFAULT, SING_TAG_PROMPT
+from .voice_profile import (
+    find_voice_profile,
+    normalize_voice_profile,
+    normalize_voice_profiles,
+)
 
 # ── 唱歌风格库约束（sing-mode-feature.md §8.2 输入卫生） ──
 SING_STYLES_MAX = 20
@@ -277,6 +282,125 @@ def find_sing_style(styles: list[dict], name: str) -> Optional[dict]:
     return None
 
 
+def _coerce_pool_entries(raw: Any) -> list:
+    """池配置 → 原始条目列表（list / 单 dict / JSON 文本三种输入）。"""
+    if isinstance(raw, list):
+        return raw
+    if isinstance(raw, dict):
+        return [raw]
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        parsed = _loads_lenient(text)
+        if parsed is None:
+            return []
+        if isinstance(parsed, dict):
+            return [parsed]
+        if isinstance(parsed, list):
+            return parsed
+    return []
+
+
+def _pool_field(entry: dict, keys: tuple[str, ...], limit: int = 500) -> str:
+    """按别名顺序取首个非空字段值（导入旧格式时键名不统一）。"""
+    for key in keys:
+        value = entry.get(key)
+        if value is None:
+            continue
+        text = str(value).strip()
+        if text:
+            return text[:limit]
+    return ""
+
+
+CLONE_POOL_FIELDS: dict[str, tuple[str, ...]] = {
+    "name": ("name", "voice_id", "id"),
+    "style": ("style", "style_prompt", "prompt"),
+    "audio_tags": ("audio_tags", "audio_tag", "tags"),
+}
+
+DESIGN_POOL_FIELDS: dict[str, tuple[str, ...]] = {
+    "name": ("name", "voice_id", "id"),
+    "description": ("description", "desc", "design_description"),
+}
+
+
+def parse_clone_pool_payload(raw: Any) -> tuple[list[dict], int]:
+    """导入解析：别名归一 + 跳过空 name / 重复项 → (条目, 跳过数)。
+
+    与 normalize_clone_style_pool 的区别是接受 voice_id / style_prompt /
+    tags 等旧插件常用键名，供 WebUI 批量导入与迁移使用。
+    """
+    items: list[dict] = []
+    seen: set[str] = set()
+    skipped = 0
+    for entry in _coerce_pool_entries(raw):
+        if not isinstance(entry, dict):
+            skipped += 1
+            continue
+        name = _pool_field(entry, CLONE_POOL_FIELDS["name"])
+        if not name or name in seen:
+            skipped += 1
+            continue
+        seen.add(name)
+        items.append(
+            {
+                "name": name,
+                "style": _pool_field(entry, CLONE_POOL_FIELDS["style"]),
+                "audio_tags": _pool_field(entry, CLONE_POOL_FIELDS["audio_tags"]),
+            }
+        )
+    return items, skipped
+
+
+def parse_design_pool_payload(raw: Any) -> tuple[list[dict], int]:
+    """导入解析：别名归一 + 跳过空 name / 重复项 → (条目, 跳过数)。"""
+    items: list[dict] = []
+    seen: set[str] = set()
+    skipped = 0
+    for entry in _coerce_pool_entries(raw):
+        if not isinstance(entry, dict):
+            skipped += 1
+            continue
+        name = _pool_field(entry, DESIGN_POOL_FIELDS["name"])
+        if not name or name in seen:
+            skipped += 1
+            continue
+        seen.add(name)
+        items.append(
+            {
+                "name": name,
+                "description": _pool_field(entry, DESIGN_POOL_FIELDS["description"]),
+            }
+        )
+    return items, skipped
+
+
+def merge_pool_entries(current: list[dict], incoming: list[dict]) -> list[dict]:
+    """按 name 合并：命中整条替换，未命中保留原条目，新条目追加到末尾。"""
+    incoming_by_name = {
+        str(e.get("name", "")).strip(): dict(e)
+        for e in incoming
+        if str(e.get("name", "")).strip()
+    }
+    merged: list[dict] = []
+    used: set[str] = set()
+    for entry in current:
+        name = str(entry.get("name", "")).strip()
+        if name in incoming_by_name:
+            merged.append(dict(incoming_by_name[name]))
+            used.add(name)
+        else:
+            merged.append(dict(entry))
+    for entry in incoming:
+        name = str(entry.get("name", "")).strip()
+        if name and name not in used:
+            merged.append(dict(entry))
+            used.add(name)
+    return merged
+
+
 def normalize_clone_style_pool(raw: Any) -> list[dict]:
     """归一化克隆音色风格控制池 → list[{name, style, audio_tags}]。
 
@@ -285,24 +409,7 @@ def normalize_clone_style_pool(raw: Any) -> list[dict]:
     name = 克隆音色 voice_id；style / audio_tags 留空 = 用全局。
     容错：JSON 解析失败/非法项跳过不整体报错。
     """
-    if isinstance(raw, list):
-        entries = raw
-    elif isinstance(raw, dict):
-        entries = [raw]
-    elif isinstance(raw, str):
-        text = raw.strip()
-        if not text:
-            return []
-        parsed = _loads_lenient(text)
-        if parsed is None:
-            return []
-        if isinstance(parsed, dict):
-            parsed = [parsed]
-        if not isinstance(parsed, list):
-            return []
-        entries = parsed
-    else:
-        return []
+    entries = _coerce_pool_entries(raw)
     items: list[dict] = []
     for entry in entries:
         if not isinstance(entry, dict):
@@ -340,24 +447,7 @@ def normalize_design_style_pool(raw: Any) -> list[dict]:
     name = 设计音色 voice_id；description 留空 = 用全局 design_voice_description。
     容错：JSON 解析失败/非法项跳过不整体报错。
     """
-    if isinstance(raw, list):
-        entries = raw
-    elif isinstance(raw, dict):
-        entries = [raw]
-    elif isinstance(raw, str):
-        text = raw.strip()
-        if not text:
-            return []
-        parsed = _loads_lenient(text)
-        if parsed is None:
-            return []
-        if isinstance(parsed, dict):
-            parsed = [parsed]
-        if not isinstance(parsed, list):
-            return []
-        entries = parsed
-    else:
-        return []
+    entries = _coerce_pool_entries(raw)
     items: list[dict] = []
     for entry in entries:
         if not isinstance(entry, dict):
@@ -464,6 +554,14 @@ class ConfigManager:
         "nl_sing_enabled": False,
         "nl_sing_cooldown": 30,
         "nl_sing_tool": False,
+        # 创作型自然语言（LLM 工具 mimo_story_tts，默认关）
+        "creative_enabled": False,
+        "creative_llm_provider": "",
+        "creative_prompt": "",
+        "creative_max_chars": 220,
+        "creative_inline_tags": True,
+        "creative_cooldown": 30,
+        "creative_timeout": 30,
         "tts_output_mode": "default",
         "tts_example_inject": False,
         "director_enabled": False,
@@ -490,9 +588,7 @@ class ConfigManager:
         # Output settings
         "probability": 0.8,
         "auto_tts": True,
-        # Issue #11 智能控制面：off=概率；on=按 adaptive_triggers（不掷骰）
-        "smart_auto_tts_mode": False,
-        # voice_input=语音强制出音（需智能模式）；nl_voice=自然语言朗读（勾选即生效）
+        # 出音来源多选：voice_input=语音输入强制出音；nl_voice=显式朗读管路；dice=概率出音
         "adaptive_triggers": ["voice_input"],
         "send_text_with_tts": True,
         "send_text_async": False,
@@ -514,6 +610,7 @@ class ConfigManager:
         "display_polished_text": False,
         "polish_llm_provider": "",
         "polish_prompt": POLISH_PROMPT_DEFAULT,
+        "polish_timeout": 8,
         "optimize_text_preview": False,
         # Clone settings
         "clone_enabled": True,
@@ -528,6 +625,12 @@ class ConfigManager:
         "design_voice_description": "",
         "design_style_pool": "[]",
         "style_examples": STYLE_EXAMPLES_PRESET,
+        # Voice Profile（风格档案）：可复用声音表现，多会话引用改动同步
+        "voice_profiles": "[]",
+        # 人格助手（v2.6.0）：按钮触发编译人格 → 风格档案，运行时不读人格
+        "persona_enabled": True,
+        "persona_llm_provider": "",
+        "persona_compile_timeout": 15,
         # Presets
         "preset_gentle_female": "温柔的女生音色，轻柔细腻",
         "preset_serious_male": "成熟男声，严肃有力",
@@ -590,6 +693,26 @@ class ConfigManager:
             self._flat["adaptive_triggers"] = items
             self._set_nested("adaptive_triggers", items)
             legacy_changed = True
+
+        # 旧 smart_auto_tts_mode=true → 回填 voice_input（等价旧行为：只认语音输入）
+        if self._flat.pop("smart_auto_tts_mode", False):
+            raw = self._flat.get("adaptive_triggers", ["voice_input"])
+            items = (
+                [str(x) for x in raw]
+                if isinstance(raw, (list, tuple))
+                else [
+                    p.strip()
+                    for p in re.split(r"[\s,，、]+", str(raw or ""))
+                    if p.strip()
+                ]
+            )
+            if "voice_input" not in items:
+                items.append("voice_input")
+                self._flat["adaptive_triggers"] = items
+                self._set_nested("adaptive_triggers", items)
+            legacy_changed = True
+        if isinstance(self._cfg.get("output_settings"), dict):
+            self._cfg["output_settings"].pop("smart_auto_tts_mode", None)
 
         # 旧 nl_voice_command=true → 并入 adaptive_triggers（统一控制面）
         if self._flat.get("nl_voice_command"):
@@ -856,6 +979,48 @@ class ConfigManager:
         return bool(self._flat.get("nl_sing_tool", False))
 
     @property
+    def creative_enabled(self) -> bool:
+        return bool(self._flat.get("creative_enabled", False))
+
+    @property
+    def creative_llm_provider(self) -> str:
+        """创作专用 Provider：留空使用当前对话模型。"""
+        return str(self._flat.get("creative_llm_provider", "") or "")
+
+    @property
+    def creative_prompt(self) -> str:
+        return str(self._flat.get("creative_prompt", "") or "")
+
+    @property
+    def creative_max_chars(self) -> int:
+        try:
+            value = int(self._flat.get("creative_max_chars", 220))
+        except (ValueError, TypeError):
+            value = 220
+        return max(50, min(2000, value))
+
+    @property
+    def creative_inline_tags(self) -> bool:
+        """创作提示词直出 TTS 标签，跳过二次 LLM 润色。"""
+        return bool(self._flat.get("creative_inline_tags", True))
+
+    @property
+    def creative_cooldown(self) -> int:
+        try:
+            value = int(self._flat.get("creative_cooldown", 30))
+        except (ValueError, TypeError):
+            value = 30
+        return max(0, min(3600, value))
+
+    @property
+    def creative_timeout(self) -> int:
+        try:
+            value = int(self._flat.get("creative_timeout", 30))
+        except (ValueError, TypeError):
+            value = 30
+        return max(0, min(300, value))
+
+    @property
     def nl_sing_cooldown(self) -> int:
         try:
             value = int(self._flat.get("nl_sing_cooldown", 30))
@@ -872,13 +1037,8 @@ class ConfigManager:
         return max(0.0, min(1.0, value))
 
     @property
-    def smart_auto_tts_mode(self) -> bool:
-        """Issue #11：智能自适应自动 TTS（on=不掷骰，按 triggers）。"""
-        return bool(self._flat.get("smart_auto_tts_mode", False))
-
-    @property
     def adaptive_triggers(self) -> list:
-        """智能触发条件（list+checkbox；兼容旧字符串）。"""
+        """出音来源（list+checkbox；兼容旧字符串）。"""
         raw = self._flat.get("adaptive_triggers", ["voice_input"])
         if isinstance(raw, (list, tuple)):
             return [str(x) for x in raw]
@@ -1057,6 +1217,13 @@ class ConfigManager:
             json.dumps(pool, ensure_ascii=False, indent=2),
         )
 
+    def set_clone_style_pool(self, entries: list[dict]) -> None:
+        """整池写入克隆风格控制池（WebUI 批量导入/覆盖，v2.6.2）。"""
+        self.set(
+            "clone_style_pool",
+            json.dumps(list(entries), ensure_ascii=False, indent=2),
+        )
+
     def remove_clone_pool_entry(self, voice_id: str) -> None:
         """删除克隆音色风格控制池条目（删除音色时联动清理）。"""
         voice_id = str(voice_id or "").strip()
@@ -1109,6 +1276,13 @@ class ConfigManager:
             json.dumps(pool, ensure_ascii=False, indent=2),
         )
 
+    def set_design_style_pool(self, entries: list[dict]) -> None:
+        """整池写入设计风格控制池（WebUI 批量导入/覆盖，v2.6.2）。"""
+        self.set(
+            "design_style_pool",
+            json.dumps(list(entries), ensure_ascii=False, indent=2),
+        )
+
     def remove_design_pool_entry(self, voice_id: str) -> None:
         """删除设计音色风格控制池条目（删除音色时联动清理）。"""
         voice_id = str(voice_id or "").strip()
@@ -1121,6 +1295,70 @@ class ConfigManager:
                 "design_style_pool",
                 json.dumps(kept, ensure_ascii=False, indent=2),
             )
+
+    # ── Voice Profile（风格档案，v2.6.0） ──
+
+    @property
+    def voice_profiles(self) -> list[dict]:
+        """风格档案列表：list[VoiceProfile]，详见 core/voice_profile.py。"""
+        return normalize_voice_profiles(self._flat.get("voice_profiles", "[]"))
+
+    def get_voice_profile(self, profile_id: str) -> Optional[dict]:
+        return find_voice_profile(self.voice_profiles, profile_id)
+
+    def upsert_voice_profile(self, entry: dict) -> bool:
+        """新增或更新风格档案；返回是否落库成功。
+
+        id 为空时自动生成 ``profile_<序号>``；id 已存在则整条替换。
+        """
+        entry = dict(entry or {})
+        if not str(entry.get("id", "") or "").strip():
+            used = {p.get("id") for p in self.voice_profiles}
+            n = 1
+            while f"profile_{n}" in used:
+                n += 1
+            entry["id"] = f"profile_{n}"
+        profile = normalize_voice_profile(entry)
+        if profile is None:
+            return False
+        pool = self.voice_profiles
+        for i, existing in enumerate(pool):
+            if existing.get("id") == profile["id"]:
+                pool[i] = profile
+                break
+        else:
+            pool.append(profile)
+        self.set("voice_profiles", json.dumps(pool, ensure_ascii=False, indent=2))
+        return True
+
+    def remove_voice_profile(self, profile_id: str) -> bool:
+        """删除档案；返回是否有条目被删除。引用它的会话会自动回退全局。"""
+        profile_id = str(profile_id or "").strip()
+        if not profile_id:
+            return False
+        pool = self.voice_profiles
+        kept = [p for p in pool if p.get("id") != profile_id]
+        if len(kept) == len(pool):
+            return False
+        self.set("voice_profiles", json.dumps(kept, ensure_ascii=False, indent=2))
+        return True
+
+    @property
+    def persona_enabled(self) -> bool:
+        return bool(self._flat.get("persona_enabled", True))
+
+    @property
+    def persona_llm_provider(self) -> str:
+        """人格编译用 LLM Provider；空 = 跟随当前对话 provider。"""
+        return str(self._flat.get("persona_llm_provider", ""))
+
+    @property
+    def persona_compile_timeout(self) -> float:
+        """人格编译超时（秒）；0 = 不限制。支持小数以便短超时。"""
+        try:
+            return max(0.0, float(self._flat.get("persona_compile_timeout", 15)))
+        except (TypeError, ValueError):
+            return 15.0
 
     @property
     def design_enabled(self) -> bool:
@@ -1278,6 +1516,15 @@ class ConfigManager:
     @property
     def polish_prompt(self) -> str:
         return str(self._flat.get("polish_prompt", "") or "")
+
+    @property
+    def polish_timeout(self) -> int:
+        """润色 LLM 超时（秒，0=不限制）。超时降级为不润色直接合成。"""
+        try:
+            value = int(self._flat.get("polish_timeout", 8) or 0)
+        except (ValueError, TypeError):
+            value = 8
+        return max(0, value)
 
     @property
     def optimize_text_preview(self) -> bool:

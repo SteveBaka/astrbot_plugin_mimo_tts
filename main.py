@@ -2,22 +2,24 @@
 
 from __future__ import annotations
 
-import random
 import re
 import time
 from functools import partial
 from pathlib import Path
 from typing import Optional
 
-import yaml
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.provider import LLMResponse
 from astrbot.api.star import Context, Star, StarTools
 
+from .core.adaptive_tts import CONTENT_LLM_REPLY, should_auto_tts
 from .core.config import ConfigManager, migrate_sing_styles
 from .core.constants import SEGMENT_PATTERNS, SKIP_PATTERNS
 from .core.director_characters import CharacterStore
+from .core.plugin_logger import PluginLogger
 from .core.polish import polish_text_with_llm
+from .core.stream_compat import VoiceDedupStore
+from .core.synthesis_request import TTSRequest, prepare_text
 from .core.text_utils import should_skip, split_text
 from .core.user_state import UserStateManager
 from .handlers.auto_tts import handle_auto_tts
@@ -29,6 +31,7 @@ from .handlers.control import (
     handle_tts_on,
     handle_tts_restore,
 )
+from .handlers.creative_tts import handle_creative_tool
 from .handlers.director import handle_direct
 from .handlers.llm_response_tts import handle_llm_response_tts
 from .handlers.nl_sing import handle_nl_sing, handle_nl_sing_tool
@@ -67,21 +70,6 @@ from .voice.voice_manager import VoiceManager
 from .webapi import register_web_apis
 
 
-def _read_plugin_version() -> str:
-    """Read version from metadata.yaml to avoid hardcoding."""
-    try:
-        meta_path = Path(__file__).parent / "metadata.yaml"
-        if meta_path.exists():
-            with open(meta_path, "r", encoding="utf-8") as f:
-                meta = yaml.safe_load(f) or {}
-            v = str(meta.get("version", "")).strip()
-            if v:
-                return v
-    except Exception:
-        pass
-    return "unknown"
-
-
 class MiMoTTSPlugin(Star):
     """AstrBot Plugin: MiMO TTS — fine-grained voice synthesis with emotion control."""
 
@@ -94,8 +82,6 @@ class MiMoTTSPlugin(Star):
         self._plugin_dir = Path(__file__).resolve().parent
         self._data_dir = Path(StarTools.get_data_dir())
         # 跨钩子共享语音去重（decorate / on_llm_response / background）
-        from .core.stream_compat import VoiceDedupStore
-
         self._voice_dedup = VoiceDedupStore()
 
         # ── Core modules ──
@@ -111,8 +97,6 @@ class MiMoTTSPlugin(Star):
         self.synth.director_characters = self.director_characters
 
         # ── Plugin logger (WebUI log page) ──
-        from .core.plugin_logger import PluginLogger
-
         self.plog = PluginLogger(self._data_dir, config_ref=self.config)
         self.plog.cleanup_old_logs()
 
@@ -158,23 +142,8 @@ class MiMoTTSPlugin(Star):
     def _get_effective_audio_format(self, uid: str) -> str:
         return self.user_state.get_effective_audio_format(uid)
 
-    def _is_tts_active(self, uid: str) -> bool:
-        """仅概率路径（兼容旧调用）；自动钩子请用 _should_auto_tts。"""
-        if not self.config.get("auto_tts", True):
-            return False
-        if not self._get_user_settings(uid).get("tts_enabled", True):
-            return False
-        probability = self.config.probability
-        if probability <= 0:
-            return False
-        if probability >= 1:
-            return True
-        return random.random() < probability
-
     def _should_auto_tts(self, event: AstrMessageEvent, uid: str) -> bool:
-        """统一自动 TTS 决策（Issue #11：智能 adaptive / 经典概率）。"""
-        from .core.adaptive_tts import should_auto_tts
-
+        """统一自动配音决策（出音来源 OR 合成）。"""
         return should_auto_tts(self, event, uid)
 
     def _resolve_voice(self, voice_id: str) -> str:
@@ -224,6 +193,40 @@ class MiMoTTSPlugin(Star):
         """Use LLM to inject MiMO audio tags into text before TTS."""
         return await polish_text_with_llm(self, text, uid)
 
+    async def _prepare_tts_text(
+        self,
+        text: str,
+        uid: str,
+        content_type: str = CONTENT_LLM_REPLY,
+        polish_enabled: Optional[bool] = None,
+        force_polish: bool = False,
+    ) -> str:
+        """按内容类型矩阵决定是否润色（判断只在这一处）。
+
+        polish_enabled 供 WebUI 试听这类「单次请求自带开关」的入口覆盖会话设置；
+        force_polish 让调用方的显式勾选优先于矩阵默认值。
+        """
+        if polish_enabled is None:
+            polish_enabled = self._voice_polish_enabled(uid)
+        return await prepare_text(
+            text,
+            content_type,
+            polish_enabled=polish_enabled,
+            polisher=lambda t: self._polish_text_with_llm(t, uid),
+            force_polish=force_polish,
+        )
+
+    async def _synthesize(self, request: TTSRequest) -> Optional[Path]:
+        """所有入口的统一合成出口。"""
+        return await self._do_tts(
+            request.text,
+            request.uid,
+            format_override=request.format_override,
+            emotion_override=request.emotion_override,
+            settings_override=request.settings_override,
+            content_type=request.content_type,
+        )
+
     async def _do_tts(
         self,
         text: str,
@@ -231,9 +234,11 @@ class MiMoTTSPlugin(Star):
         format_override: Optional[str] = None,
         emotion_override: Optional[str] = None,
         settings_override: Optional[dict] = None,
+        content_type: str = CONTENT_LLM_REPLY,
     ) -> Optional[Path]:
         """Run TTS and return the audio file path."""
         self.plog.info("TTS", f"合成开始 uid={uid} len={len(text)}")
+        self.synth.last_first_audio = None
         try:
             audio_path = await self.synth.do_tts(
                 text=text,
@@ -243,6 +248,7 @@ class MiMoTTSPlugin(Star):
                 format_override=format_override,
                 emotion_override=emotion_override,
                 settings_override=settings_override,
+                content_type=content_type,
             )
         except Exception as e:
             self.plog.error("TTS", f"合成失败: {e}")
@@ -284,7 +290,7 @@ class MiMoTTSPlugin(Star):
         """自然语言语音朗读（Issue #11）：「用语音说/朗读/念…」→ 等同 /mimo_say。"""
         await handle_nl_voice(self, event)
 
-    @filter.llm_tool(name="mimo_sing_song")
+    @filter.llm_tool()
     async def mimo_sing_song(self, event: AstrMessageEvent, style: str, lyrics: str):
         """用指定歌声风格演唱一段歌词。仅在用户明确要求"唱歌/唱一段/用XX声线唱"时调用，歌词必须一字不改。
 
@@ -293,6 +299,23 @@ class MiMoTTSPlugin(Star):
             lyrics(string): 歌词原文，一字不改
         """
         return await handle_nl_sing_tool(self, event, style, lyrics)
+
+    @filter.llm_tool()
+    async def mimo_story_tts(
+        self,
+        event: AstrMessageEvent,
+        brief: str,
+        length: str = "medium",
+        style: str = "",
+    ):
+        """创作一段文字并朗读成语音。仅当用户要求「讲/读/编一段…」「用XX的语气读一段睡前小故事」等需要 LLM 先创作内容时调用；只朗读已有原文请用 /mimo_say 或「用语音说…」，唱歌请用 mimo_sing_song。
+
+        Args:
+            brief(string): 用户的创作要求原文，含内容与语气/角色要求
+            length(string): 篇幅 short=约100字 / medium=约130字 / long=约180字，也可传「短/中/长」
+            style(string): 可选风格词（如「温柔」「深夜电台」），未指定传空字符串
+        """
+        return await handle_creative_tool(self, event, brief, length, style)
 
     # ── Command Handlers (delegated to handlers/) ──
 

@@ -164,7 +164,7 @@ def has_voice_sent(event: Any) -> bool:
 def resolve_tts_active(plugin, event: Any, uid: str) -> bool:
     """每条回复只判定一次；decorate 与 llm_response 共用。
 
-    v2.5.0 起走 ``_should_auto_tts(event, uid)``（含智能模式 adaptive / 概率）。
+    v2.5.0 起走 ``_should_auto_tts(event, uid)``（出音来源 OR 合成，骰子只掷一次）。
     """
     checked = _event_extra(event, EXTRA_DICE_CHECKED)
     if checked is not None:

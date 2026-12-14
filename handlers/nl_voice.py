@@ -10,9 +10,14 @@ from __future__ import annotations
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
-from astrbot.api.message_components import Record
 
-from ..core.adaptive_tts import match_nl_voice_command, nl_voice_enabled
+from ..core.adaptive_tts import (
+    CONTENT_EXPLICIT_READ,
+    match_nl_voice_command,
+    nl_voice_enabled,
+)
+from ..core.synthesis_request import TTSRequest
+from ._helpers import send_audio
 
 
 async def handle_nl_voice(plugin, event: AstrMessageEvent) -> None:
@@ -38,11 +43,10 @@ async def handle_nl_voice(plugin, event: AstrMessageEvent) -> None:
     plugin.plog.info("NL Voice", f"语音朗读触发 uid={uid} len={len(content)}")
 
     try:
-        audio_path = await plugin._do_tts(content, uid)
-        if audio_path:
-            chain = MessageChain()
-            chain.chain.append(Record.fromFileSystem(str(audio_path)))
-            await event.send(chain)
+        audio_path = await plugin._synthesize(
+            TTSRequest(text=content, uid=uid, content_type=CONTENT_EXPLICIT_READ)
+        )
+        if await send_audio(event, audio_path):
             logger.info(
                 "MiMO TTS: nl_voice voice sent uid=%s chars=%d path=%s",
                 uid,

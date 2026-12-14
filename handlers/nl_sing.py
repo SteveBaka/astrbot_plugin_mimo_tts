@@ -12,9 +12,11 @@ import re
 import time
 
 from astrbot.api.event import AstrMessageEvent, MessageChain
-from astrbot.api.message_components import Record
 
+from ..core.adaptive_tts import CONTENT_EXPLICIT_SING
 from ..core.constants import MIMO_VOICE_LIST
+from ..core.synthesis_request import TTSRequest
+from ._helpers import send_audio
 
 NL_SING_STYLE_RE = re.compile(
     r"^(?:请)?用(?P<style>[\u4e00-\u9fffA-Za-z0-9_]{1,12})的(?:声线|声音|嗓音|音色)(?:来)?唱(?P<lyrics>.+)$",
@@ -166,12 +168,15 @@ async def handle_nl_sing_tool(
 async def _sing_and_send(plugin, event, lyrics: str, uid: str, overrides: dict) -> None:
     """后台合成并发送音频。"""
     try:
-        audio_path = await plugin._do_tts(lyrics, uid, settings_override=overrides)
-        if audio_path:
-            chain_msg = MessageChain()
-            chain_msg.chain.append(Record.fromFileSystem(str(audio_path)))
-            await event.send(chain_msg)
-        else:
+        audio_path = await plugin._synthesize(
+            TTSRequest(
+                text=lyrics,
+                uid=uid,
+                content_type=CONTENT_EXPLICIT_SING,
+                settings_override=overrides,
+            )
+        )
+        if not await send_audio(event, audio_path):
             await event.send(MessageChain().message("唱歌合成失败。"))
     except Exception as e:
         await event.send(MessageChain().message("! %s" % e))
