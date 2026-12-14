@@ -14,12 +14,11 @@ import time
 from astrbot.api.event import AstrMessageEvent, MessageChain
 
 from ..core.adaptive_tts import CONTENT_EXPLICIT_SING
-from ..core.constants import MIMO_VOICE_LIST
 from ..core.synthesis_request import TTSRequest
 from ._helpers import send_audio
 
 NL_SING_STYLE_RE = re.compile(
-    r"^(?:请)?用(?P<style>[\u4e00-\u9fffA-Za-z0-9_]{1,12})的(?:声线|声音|嗓音|音色)(?:来)?唱(?P<lyrics>.+)$",
+    r"^(?:请)?用(?P<style>[\u4e00-\u9fffA-Za-z0-9_\-\.\u00b7]{1,24})的(?:声线|声音|嗓音|音色)(?:来)?唱(?P<lyrics>.+)$",
     re.IGNORECASE,
 )
 NL_SING_BARE_RE = re.compile(r"^(?:请)?唱(?:一首|一段)?(?P<lyrics>.+)$")
@@ -29,15 +28,18 @@ _NL_LYRICS_MAX = 500
 
 
 def match_style(plugin, style_name: str):
-    """风格名解析层（§12.5）：返回 ("group", 组dict) / ("voice", 音色名) / (None, None)。"""
+    """风格名解析层（§12.5）：返回 ("profile", 档案dict) / ("group", 组dict) / (None, None)。"""
+    from ..core.voice_profile import find_profile_by_name_or_id
+
     name = str(style_name or "").strip()
     if not name:
         return None, None
+    prof = find_profile_by_name_or_id(plugin.config.voice_profiles, name)
+    if prof:
+        return "profile", prof
     group = plugin.config.find_sing_style_by_name(name)
     if group:
         return "group", group
-    if any(v["id"] == name for v in MIMO_VOICE_LIST):
-        return "voice", name
     return None, None
 
 
@@ -46,17 +48,19 @@ def build_sing_overrides(
 ) -> tuple[dict, str]:
     """构造唱歌 overrides。
 
-    free_as_prompt=True 时（LLM 工具路径），未命中组/音色的风格词
+    free_as_prompt=True 时（LLM 工具路径），未命中档案/组的风格词
     降级为一次性提示词（如「温柔甜美」→ sing_prompt_override）。
     """
+    from ..core.voice_profile import sing_overrides_from_profile
+
     overrides: dict = {"sing": True}
     kind, hit = match_style(plugin, style_name)
+    if kind == "profile":
+        overrides.update(sing_overrides_from_profile(hit))
+        return overrides, "档案「%s」" % (hit.get("name") or hit.get("id"))
     if kind == "group":
         overrides["sing_style_override"] = hit["name"]
         return overrides, "风格组「%s」" % hit["name"]
-    if kind == "voice":
-        overrides["sing_voice_override"] = hit
-        return overrides, "音色「%s」" % hit
     raw = str(style_name or "").strip()
     if free_as_prompt and raw:
         overrides["sing_prompt_override"] = raw[:200]
@@ -112,20 +116,29 @@ async def handle_nl_sing(plugin, event: AstrMessageEvent) -> None:
         )
         return
 
-    # 快路径严格模式：未命中组/音色直接提示（不猜测意图）
+    # 快路径严格模式：未命中档案/风格组直接提示（不猜测意图）
     if style_name:
         kind, _hit = match_style(plugin, style_name)
         if kind is None:
             event.stop_event()
-            names = "、".join(s["name"] for s in plugin.config.sing_styles)
+            names = "、".join(
+                (p.get("name") or p.get("id") or "").strip()
+                for p in plugin.config.voice_profiles
+            )
+            groups = "、".join(s["name"] for s in plugin.config.sing_styles)
+            parts = []
+            if names:
+                parts.append("可用档案：" + names)
+            if groups:
+                parts.append("可用风格组：" + groups)
             await event.send(
                 MessageChain().message(
-                    "未找到唱歌风格或音色「%s」。%s"
+                    "未找到风格档案或风格组「%s」。%s"
                     % (
                         style_name,
-                        ("可用风格组：" + names)
-                        if names
-                        else "风格库为空，可在插件配置「唱歌优化」中添加。",
+                        "；".join(parts)
+                        if parts
+                        else "可在 Voice Studio「音色与风格档案」新建档案，或在插件配置「唱歌优化」添加风格组。",
                     )
                 )
             )

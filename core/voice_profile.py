@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Optional
 
 # 档案覆盖的声音表现字段；未列出的会话字段不受档案影响。
@@ -30,11 +31,39 @@ VOICE_PROFILE_FIELDS: tuple[str, ...] = (
     "design_description",
     "clone_style_prompt",
     "clone_audio_tags",
+    "clone_audio_path",
 )
 
 # 空值语义：这些值视为「不覆盖」，留给会话/全局决定。
 _SPEED_UNSET = 0
 _PITCH_UNSET = None
+
+# 能力声明：这个档案在哪些输出模式下有内容可读，仅作提示与校验，
+# 不进 VOICE_PROFILE_FIELDS——输出模式仍由会话/单次请求决定。
+_PROFILE_MODES: tuple[str, ...] = ("default", "clone", "design", "sing")
+_MODE_ALIASES = {
+    "默认": "default",
+    "克隆": "clone",
+    "设计": "design",
+    "唱歌": "sing",
+}
+
+
+def _normalize_modes(raw: Any) -> list[str]:
+    """归一化 ``modes`` 声明：支持列表或逗号分隔字符串，未知值丢弃。"""
+    if isinstance(raw, str):
+        items: list[Any] = re.split(r"[,\s/|，、]+", raw)
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        items = []
+    out: list[str] = []
+    for item in items:
+        mode = str(item or "").strip().lower()
+        mode = _MODE_ALIASES.get(mode, mode)
+        if mode in _PROFILE_MODES and mode not in out:
+            out.append(mode)
+    return out
 
 
 def _loads_lenient(text: str) -> Any:
@@ -100,10 +129,14 @@ def normalize_voice_profile(entry: Any) -> Optional[dict]:
             :800
         ],
         "clone_audio_tags": str(entry.get("clone_audio_tags", "") or "").strip()[:200],
-        "sing_style": str(entry.get("sing_style", "") or "").strip()[:20],
+        "clone_audio_path": str(entry.get("clone_audio_path", "") or "").strip()[:500],
+        "avatar": str(entry.get("avatar", "") or "").strip()[:500],
+        # 唱歌演绎：风格库组名，或未命中组名时按内联描述走 user 通道
+        "sing_style": str(entry.get("sing_style", "") or "").strip()[:800],
         "tts_mode": str(entry.get("tts_mode", "") or "").strip()[:16],
         "source_persona_id": str(entry.get("source_persona_id", "") or "").strip()[:64],
         "notes": str(entry.get("notes", "") or "").strip()[:500],
+        "modes": _normalize_modes(entry.get("modes")),
     }
 
 
@@ -146,6 +179,55 @@ def find_voice_profile(profiles: list[dict], profile_id: str) -> Optional[dict]:
     return None
 
 
+def find_profile_by_name_or_id(profiles: list[dict], query: str) -> Optional[dict]:
+    """按 id 优先、其次按 name 精确匹配档案，供聊天指令切换使用。"""
+    q = str(query or "").strip()
+    if not q:
+        return None
+    for p in profiles:
+        if str(p.get("id", "") or "").strip() == q:
+            return p
+    for p in profiles:
+        if str(p.get("name", "") or "").strip() == q:
+            return p
+    return None
+
+
+def sing_overrides_from_profile(profile: dict) -> dict:
+    """从档案抽取唱歌一次性覆盖字段（演绎 + 音色/语速/音高），不落会话。"""
+    out: dict[str, Any] = {}
+    style = str(profile.get("sing_style", "") or "").strip()
+    out["sing_style_override"] = style or str(profile.get("name", "") or "").strip()
+    if profile.get("voice"):
+        out["voice"] = str(profile["voice"]).strip()
+    if profile.get("speed"):
+        out["speed"] = float(profile["speed"])
+    if profile.get("pitch") is not None:
+        out["pitch"] = int(profile["pitch"])
+    return out
+
+
+def list_profiles_for_mode(profiles: list[dict], mode: str) -> list[dict]:
+    """筛选可在指定输出模式下直接使用的风格档案。"""
+    target = str(mode or "").strip().lower()
+    out: list[dict] = []
+    for p in profiles or []:
+        if not isinstance(p, dict) or not profile_mode_allowed(p, target):
+            continue
+        if target == "clone":
+            if str(p.get("clone_audio_path", "") or "").strip():
+                out.append(p)
+        elif target == "design":
+            if str(p.get("design_description", "") or "").strip():
+                out.append(p)
+        elif target == "sing":
+            if str(p.get("sing_style", "") or "").strip():
+                out.append(p)
+        else:
+            out.append(p)
+    return out
+
+
 def profile_overrides(profile: Optional[dict]) -> dict:
     """抽出档案中「真正要覆盖」的字段，空值一律不参与覆盖。"""
     if not profile:
@@ -176,3 +258,47 @@ def apply_voice_profile(uset: dict, profile: Optional[dict]) -> dict:
     if not overrides:
         return uset
     return {**uset, **overrides}
+
+
+def profile_mode_allowed(profile: Optional[dict], mode: str) -> bool:
+    """档案在该模式下是否可用；未声明 ``modes`` 视为不限制。"""
+    modes = list((profile or {}).get("modes") or [])
+    target = str(mode or "").strip().lower()
+    if not modes or not target:
+        return True
+    return target in modes
+
+
+def voice_mode_allowed(profiles: list[dict], voice_id: str, mode: str) -> bool:
+    """音色在该模式下能否被列出/切换。
+
+    约束来自绑定到该音色的档案声明：没有绑定档案、或任一绑定档案声明
+    允许该模式，即通过——一个音色被多个档案复用时不会因为其中一个
+    声明保守就整体不可用。
+    """
+    vid = str(voice_id or "").strip()
+    if not vid:
+        return True
+    bound = [
+        p
+        for p in (profiles or [])
+        if isinstance(p, dict) and str(p.get("voice", "") or "").strip() == vid
+    ]
+    if not bound:
+        return True
+    return any(profile_mode_allowed(p, mode) for p in bound)
+
+
+def count_profile_usage(user_settings: dict) -> dict[str, int]:
+    """统计每个档案被多少会话引用（会话设置里的 ``profile_id``）。
+
+    供 WebUI 档案卡片显示「引用 N 个会话」；只读不改状态。
+    """
+    counts: dict[str, int] = {}
+    for settings in (user_settings or {}).values():
+        if not isinstance(settings, dict):
+            continue
+        profile_id = str(settings.get("profile_id", "") or "").strip()
+        if profile_id:
+            counts[profile_id] = counts.get(profile_id, 0) + 1
+    return counts

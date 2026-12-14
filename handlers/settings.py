@@ -65,12 +65,19 @@ async def handle_ttsconfig(plugin, event: AstrMessageEvent):
     uid, _ = plugin._get_event_settings(event)
     uset = plugin._get_user_settings(uid)
 
+    profile_id = str(uset.get("profile_id", "") or "").strip()
+    profile = plugin.config.get_voice_profile(profile_id) if profile_id else None
+    persona_line = (
+        str(profile.get("name") or profile.get("id") or "").strip()
+        if profile
+        else "(未绑定档案)"
+    )
+    mode = plugin._resolve_tts_mode(uid)
     lines = [
         f"MiMO TTS 配置状态: {status}",
         f"模型: {plugin.config.get('model', 'mimo-v2.5-tts')}",
-        f"API: {plugin.config.get('api_base_url', 'https://api.xiaomimimo.com/v1')[:80]}",
-        f"持久化文件: {plugin._state_file}",
-        "",
+        f"音色人格: {persona_line}",
+        f"输出模式: {plugin._tts_mode_label(mode)} ({mode})",
         "── 你的当前设置 ──",
         f"情感: {uset['emotion'] or '(自动)'}",
         f"语速: {uset['speed']}  音高: {uset['pitch']:+d}",
@@ -79,14 +86,9 @@ async def handle_ttsconfig(plugin, event: AstrMessageEvent):
         f"笑声: {'开' if uset['laughter'] else '关'}  停顿: {'开' if uset['pause'] else '关'}",
         f"当前对话自动 TTS: {'开' if uset.get('tts_enabled', True) else '关'}",
         f"当前对话文字同步: {'开' if plugin._should_send_text_with_tts(uid) else '关'}",
-        f"音色: {uset['voice']}",
-        f"输出模式: {plugin._tts_mode_label(plugin._resolve_tts_mode(uid))} ({plugin._resolve_tts_mode(uid)})",
         f"格式: {plugin._get_effective_audio_format(uid)}",
-        f"唱歌默认音色: {plugin.config.sing_voice or '(跟随当前音色)'}",
-        "",
-        "用 /sing [-音色名] <歌词> 触发唱歌",
-        "用 /preset <预设名> 快速切换风格",
-        "用 /tts_help 快速查看指令",
+        "用 /sing [-s 档案名] <歌词> 触发唱歌",
+        "用 /ttshelp 快速查看指令",
     ]
     yield MessageEventResult().message("\n".join(lines))
 
@@ -118,7 +120,7 @@ async def handle_ttsinfo(plugin, event: AstrMessageEvent):
         "",
         "主要命令:",
         "  /mimo_say <文本>  - 即时合成",
-        "  /tts_off  - 关闭当前对话自动 TTS",
+        "  /ttsoff  - 关闭当前对话自动 TTS",
         "  /text on|off  - 切换当前对话文字同步",
         "  /sing <歌词>  - 唱歌模式",
         "  /preset <名>  - 应用预设",

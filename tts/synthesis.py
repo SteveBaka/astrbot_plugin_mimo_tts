@@ -200,7 +200,7 @@ class TTSSynthesizer:
                 return desc
             # 条目存在但描述为空 = 显式清空 → 回退全局
             return self._config.design_voice_description.strip()
-        # 惰性迁移：注册表旧描述（/voicegen 写入）→ 池
+        # 惰性迁移：注册表旧描述（/voicedesign 写入）→ 池
         current_voice_info = self._voice_manager.get_voice(current_voice) or {}
         if str(current_voice_info.get("model", "")).lower() == "voicedesign":
             legacy = str(current_voice_info.get("description", "") or "").strip()
@@ -220,8 +220,28 @@ class TTSSynthesizer:
         current_voice_info = self._voice_manager.get_voice(current_voice) or {}
 
         if mode == "clone":
-            # 当前选中音色优先（对齐 design 语义）：用户 /voiceclone <名> 切换
-            # 的音色为准；config.clone_voice_id 仅作兜底（兼容老用法）。
+            # 风格档案自带的参考音频优先（单轨风格档案模式）；未配置时回退旧注册表
+            raw_clone_path = str(uset.get("clone_audio_path", "") or "").strip()
+            if raw_clone_path:
+                try:
+                    resolved_clone = self.resolve_clone_audio_path(raw_clone_path)
+                    if resolved_clone.exists() and resolved_clone.is_file():
+                        label = (
+                            str(uset.get("profile_id", "") or "").strip()
+                            or current_voice
+                            or "profile_clone"
+                        )
+                        return (
+                            label,
+                            self._config.clone_model,
+                            mode,
+                            str(resolved_clone),
+                        )
+                except PermissionError:
+                    raise
+                except Exception:
+                    pass
+            # 旧注册表兼容兜底（未迁移的老用户仍可正常合成）
             if str(current_voice_info.get("model", "")).lower() == "voiceclone":
                 clone_audio_path = self._voice_manager.get_clone_audio_path(
                     current_voice
@@ -246,7 +266,7 @@ class TTSSynthesizer:
                         clone_audio_path,
                     )
             raise RuntimeError(
-                '当前已切换到"克隆"输出，但未找到可用的本地参考音频。请先执行 /voiceclone <ID> <音频路径>。'
+                '当前已切换到"克隆"输出，但未找到可用的本地参考音频。请在 WebUI 音色管理（风格档案）上传或选择参考音频。'
             )
 
         if mode == "design":
@@ -280,7 +300,7 @@ class TTSSynthesizer:
             if description:
                 return "", self._config.design_model, "design", None
             raise RuntimeError(
-                f"当前音色 {current_voice} 是设计音色，但缺少可用描述文本。请重新执行 /voicegen {current_voice} <描述>。"
+                f"当前音色 {current_voice} 是设计音色，但缺少可用描述文本。请重新执行 /voicedesign {current_voice} <描述>。"
             )
 
         return current_voice, None, mode, None
@@ -522,9 +542,14 @@ class TTSSynthesizer:
             raise RuntimeError("API Key 未配置。请在配置中设置 api_key。")
 
         uset = get_user_settings(uid)
-        # 风格档案层：会话引用 profile_id 时档案字段覆盖会话字段，改档案即
-        # 同步到所有引用它的会话；下一行的单次 override 仍高于档案。
-        profile_id = str(uset.get("profile_id", "") or "").strip()
+        # 风格档案层：会话引用 profile_id（或单次请求指定 profile_id）时档案字段
+        # 覆盖会话字段，改档案即同步所有引用会话；单次 override 仍高于档案。
+        override_profile_id = (
+            str(settings_override.get("profile_id", "") or "").strip()
+            if settings_override
+            else ""
+        )
+        profile_id = override_profile_id or str(uset.get("profile_id", "") or "").strip()
         if profile_id:
             profile = self._config.get_voice_profile(profile_id)
             if profile:
@@ -543,21 +568,6 @@ class TTSSynthesizer:
         requested_fmt = format_override or get_effective_audio_format(uid)
         fmt = requested_fmt
 
-        sing_voice_override = uset.get("sing_voice_override")
-        if uset["sing"] and sing_voice_override:
-            current_voice = self.resolve_voice(
-                self._map_sing_voice_candidate(sing_voice_override)
-            )
-            uset["voice"] = current_voice
-        elif uset["sing"]:
-            is_custom_voice = uset["voice"] != self._config.default_voice
-            if not is_custom_voice:
-                sing_voice_cfg = self._config.sing_voice.strip()
-                if sing_voice_cfg:
-                    current_voice = self.resolve_voice(
-                        self._map_sing_voice_candidate(sing_voice_cfg)
-                    )
-                    uset["voice"] = current_voice
         if uset["sing"]:
             # 唱歌链路编排已模块化至 tts/sing.py
             final_text, prompt = await prepare_sing(
@@ -583,11 +593,10 @@ class TTSSynthesizer:
         if uset["sing"]:
             # 唱歌仅 mimo-v2.5-tts（预置音色）支持：强制回退 default 模型，
             # 跳过 design/clone 路由与其 prompt 增强；自定义克隆/设计音色 ID
-            # 不被基础模型接受，需兜底到预置音色（sing_voice > default_voice）。
+            # 不被基础模型接受，需兜底到预置音色（default_voice > mimo_default）。
             voice_id = uset.get("voice") or ""
             if not any(v["id"] == voice_id for v in MIMO_VOICE_LIST):
                 for raw_candidate in (
-                    self._config.sing_voice.strip(),
                     self._config.default_voice.strip(),
                     "mimo_default",
                 ):

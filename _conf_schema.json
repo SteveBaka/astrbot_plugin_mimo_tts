@@ -21,6 +21,18 @@
         "description": "默认模型名称",
         "hint": "当前仅支持 mimo-v2.5-tts",
         "default": "mimo-v2.5-tts"
+      },
+      "clone_model": {
+        "type": "string",
+        "description": "克隆模型名称",
+        "hint": "当前仅支持 mimo-v2.5-tts-voiceclone",
+        "default": "mimo-v2.5-tts-voiceclone"
+      },
+      "design_model": {
+        "type": "string",
+        "description": "设计模型名称",
+        "hint": "当前仅支持 mimo-v2.5-tts-voicedesign",
+        "default": "mimo-v2.5-tts-voicedesign"
       }
     }
   },
@@ -31,7 +43,7 @@
       "default_voice": {
         "type": "string",
         "description": "默认音色",
-        "hint": "在default模式下利用预置的音色进行语音合成",
+        "hint": "default 模式兜底预置音色；自定义音色与风格档案在 Voice Studio 配置",
         "default": "mimo_default",
         "options": [
           "mimo_default",
@@ -54,7 +66,7 @@
           "design",
           "clone"
         ],
-        "hint": "default=预置音色，design=文字描述设计，clone=音频样本复刻"
+        "hint": "default=预置 / design=文字设计 / clone=音频复刻；自定义请在 Voice Studio 配置"
       }
     }
   },
@@ -325,12 +337,6 @@
         "editor_language": "json",
         "default": "[\n  {\n    \"name\": \"小雪\",\n    \"style\": \"声音清澈，温柔甜美\",\n    \"tags\": \"轻笑\",\n    \"voice\": \"茉莉\",\n    \"speed\": 1.5,\n    \"pitch\": 1\n  },\n  {\n    \"name\": \"小花\",\n    \"style\": \"温柔甜美的可爱风格\",\n    \"tags\": \"可爱\",\n    \"style_tags\": \"可爱\",\n    \"voice\": \"冰糖\",\n    \"speed\": 1.1,\n    \"pitch\": 1\n  }\n]"
       },
-      "sing_voice": {
-        "type": "string",
-        "description": "唱歌模式默认音色",
-        "hint": "预置音色名（冰糖/茉莉/…）或风格库组名（自动使用该组绑定 voice）；留空使用当前音色",
-        "default": ""
-      },
       "sing_lyrics_polish": {
         "type": "bool",
         "description": "唱歌歌词 LLM 润色",
@@ -532,95 +538,6 @@
       }
     }
   },
-  "clone_settings": {
-    "description": "声音克隆",
-    "type": "object",
-    "items": {
-      "clone_enabled": {
-        "type": "bool",
-        "description": "启用声音克隆",
-        "hint": "通过参考音频克隆特定声音",
-        "default": true,
-        "invisible": true
-      },
-      "clone_model": {
-        "type": "string",
-        "description": "克隆模型名称",
-        "hint": "当前仅支持 mimo-v2.5-tts-voiceclone",
-        "default": "mimo-v2.5-tts-voiceclone"
-      },
-      "clone_voice_id": {
-        "type": "string",
-        "description": "克隆音色 ID",
-        "hint": "先用 /voiceclone <ID> <音频路径> 创建",
-        "default": ""
-      },
-      "clone_style_prompt": {
-        "type": "string",
-        "description": "克隆音色风格控制",
-        "hint": "自然语言描述，如：温柔、成熟、带故事感地朗读",
-        "default": ""
-      },
-      "clone_audio_tags": {
-        "type": "string",
-        "description": "克隆音色音频标签",
-        "hint": "多个标签用空格/逗号分隔",
-        "default": ""
-      },
-      "clone_style_pool": {
-        "type": "text",
-        "description": "克隆音色风格控制池（JSON）",
-        "hint": "‼️ JSON 数组，最外层必须有 [ ]，缺 [ ] 或全角引号会自动修复，仍错则回退空池。每项：name（克隆音色 ID，与 /voiceclone 登记的 ID 一致）/ style（风格控制，留空=用上方全局 clone_style_prompt）/ audio_tags（音频标签，留空=用全局 clone_audio_tags）。保存后立即联动生效；WebUI 音色管理页同步可观测与行内编辑",
-        "obvious_hint": true,
-        "editor_mode": true,
-        "editor_language": "json",
-        "default": "[]"
-      }
-    }
-  },
-  "design_settings": {
-    "description": "声音设计",
-    "type": "object",
-    "items": {
-      "design_enabled": {
-        "type": "bool",
-        "description": "启用声音设计",
-        "hint": "通过文字描述自动生成全新音色",
-        "default": true,
-        "invisible": true
-      },
-      "design_model": {
-        "type": "string",
-        "description": "设计模型名称",
-        "hint": "当前仅支持 mimo-v2.5-tts-voicedesign",
-        "default": "mimo-v2.5-tts-voicedesign"
-      },
-      "design_voice_description": {
-        "type": "string",
-        "description": "设计音色描述",
-        "hint": "设计音色描述：可直接填风格示例池（style_examples）的分类名 name 精确引用（自动补全词表提示与画面感示例，如填 温柔甜美 / 磁性低沉，便于快速切换），或填自由描述文本（描述中的官方词自动匹配示例池）。留空则用选中设计音色自带的描述",
-        "default": ""
-      },
-      "style_examples": {
-        "type": "text",
-        "description": "风格示例池（导演模式先导）",
-        "hint": "‼️ JSON 数组，最外层必须有 [ ]。每项 name（分类名）/ words（官方风格词，空格或顿号分隔，须为词表词）/ examples（画面感中文例句数组，禁用收束/收紧/压低/减弱/收小等收窄词）。缺括号/全角引号自动修复，仍错则回退空池。设计音色时描述中的风格词会匹配本池，命中的例句自动注入音色描述",
-        "obvious_hint": true,
-        "editor_mode": true,
-        "editor_language": "json",
-        "default": "[\n  {\n    \"name\": \"温柔甜美\",\n    \"words\": \"温柔 甜美\",\n    \"examples\": [\"像融化的棉花糖一样温柔，声音软糯清甜，尾音轻轻上扬，语速放缓\",\"像午后阳光里的一杯热牛奶，温柔绵密，每一句都带着甜甜的笑意\"\n    ]\n  },\n  {\n    \"name\": \"磁性低沉\",\n    \"words\": \"磁性 深沉\",\n    \"examples\": [\"像午夜电台的主播，磁性沙哑，句句都带停顿与余韵，语速沉缓\"\n    ]\n  },\n  {\n    \"name\": \"活泼俏皮\",\n    \"words\": \"活泼 俏皮\",\n    \"examples\": [\"像清晨的第一声鸟鸣，轻快雀跃，尾音总爱往上跳一跳，气息明快\"\n    ]\n  },\n  {\n    \"name\": \"清亮空灵\",\n    \"words\": \"清亮 空灵\",\n    \"examples\": [\"像山涧泉水一样清亮通透，尾音带一丝空灵的余韵，气声自然\"\n    ]\n  },\n  {\n    \"name\": \"御姐高冷\",\n    \"words\": \"御姐音 高冷\",\n    \"examples\": [\"像职场精英的从容开场，御姐音高冷利落，语气笃定，句尾干脆\"\n    ]\n  },\n  {\n    \"name\": \"慵懒安逸\",\n    \"words\": \"慵懒\",\n    \"examples\": [\"像午后窝在沙发里的惬意，慵懒随性，语速不紧不慢，尾音拖得舒展\"\n    ]\n  }\n]"
-      },
-      "design_style_pool": {
-        "type": "text",
-        "description": "设计音色风格控制池（JSON）",
-        "hint": "‼️ JSON 数组，最外层必须有 [ ]，缺 [ ] 或全角引号会自动修复，仍错则回退空池。每项：name（设计音色 ID，与 /voicegen 登记的 ID 一致）/ description（音色描述，留空=用上方全局 design_voice_description；可直接填本组「风格示例池」的分类名 name 如 温柔甜美，自动启用词表提示+画面感例句）。保存后立即联动生效；本池与风格示例池同为导演模式素材（角色/场景/指导刻画可直接引用）。WebUI 音色管理页同步可观测与行内编辑",
-        "obvious_hint": true,
-        "editor_mode": true,
-        "editor_language": "json",
-        "default": "[]"
-      }
-    }
-  },
   "persona_settings": {
     "description": "人格助手与风格档案",
     "type": "object",
@@ -628,14 +545,15 @@
       "persona_enabled": {
         "type": "bool",
         "description": "启用人格助手",
-        "hint": "在 WebUI 中读取 AstrBot 人格 prompt，一键生成声音风格档案；运行时不读人格，不增加任何延迟",
+        "hint": "在 Voice Studio「新建档案」弹窗中用人格 prompt 一键生成草稿与 AI 优化；运行时不读人格",
         "default": true
       },
       "persona_llm_provider": {
         "type": "string",
-        "description": "编译用 LLM Provider",
-        "hint": "留空 = 跟随当前对话的 Provider",
-        "default": ""
+        "description": "生成/优化用 LLM Provider",
+        "hint": "人格生成与 AI 优化默认模型；留空用 AstrBot 默认对话模型",
+        "default": "",
+        "_special": "select_provider"
       },
       "persona_compile_timeout": {
         "type": "int",
@@ -646,7 +564,7 @@
       "voice_profiles": {
         "type": "text",
         "description": "风格档案池（JSON）",
-        "hint": "‼️ JSON 数组，最外层必须有 [ ]。每项：id / name / style_hint（风格指令，预置与克隆音色用）/ design_description（音色描述，voicedesign 用）/ preview_text（试听文本）/ voice / emotion / speed（0=不覆盖）/ pitch / audio_tags / sing_style / tts_mode / source_persona_id / notes。档案是引用不是拷贝：会话只存 profile_id，改档案即同步所有引用它的会话；优先级 单次请求 > 档案 > 会话字段 > 全局。WebUI 音色页同步可观测与编辑",
+        "hint": "底层存储，日常管理请用 Voice Studio 音色页。优先级：单次 > 档案 > 会话 > 全局",
         "obvious_hint": true,
         "editor_mode": true,
         "editor_language": "json",
