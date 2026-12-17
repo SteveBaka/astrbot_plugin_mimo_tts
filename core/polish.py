@@ -7,6 +7,7 @@ import asyncio
 
 from astrbot.api import logger
 
+from .log_reader import format_polish_warn
 from .text_utils import strip_markdown_symbols
 
 # 旧默认模板（等值命中即迁移到 POLISH_PROMPT_DEFAULT）
@@ -59,8 +60,10 @@ async def polish_text_with_llm(plugin, text: str, uid: str) -> str:
             provider_id = await plugin.context.get_current_chat_provider_id(uid)
         except Exception:
             logger.warning(
-                "MiMO TTS: failed to get current provider for voice polish, "
-                "falling back to original text"
+                format_polish_warn(
+                    uid=uid,
+                    reason="无法获取当前对话 LLM Provider，跳过润色",
+                )
             )
             return text
     prompt_tpl = plugin.config.polish_prompt
@@ -86,7 +89,7 @@ async def polish_text_with_llm(plugin, text: str, uid: str) -> str:
         else:
             polished = await _call()
         if polished:
-            logger.info(
+            logger.debug(
                 "MiMO TTS: voice polish applied, %d chars -> %d chars",
                 len(text),
                 len(polished),
@@ -94,9 +97,17 @@ async def polish_text_with_llm(plugin, text: str, uid: str) -> str:
             return polished
     except asyncio.TimeoutError:
         logger.warning(
-            "MiMO TTS: voice polish timeout after %ss, falling back to original",
-            timeout,
+            format_polish_warn(
+                uid=uid,
+                reason=f"LLM 音色润色超时 ({timeout}s)",
+                timeout_s=timeout,
+            )
         )
     except Exception as e:
-        logger.warning("MiMO TTS: voice polish failed: %s", e)
+        logger.warning(
+            format_polish_warn(
+                uid=uid,
+                reason=f"LLM 音色润色失败: {e}",
+            )
+        )
     return text

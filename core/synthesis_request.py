@@ -21,6 +21,7 @@ class TTSRequest:
     emotion_override: Optional[str] = None
     settings_override: Optional[dict] = None
     format_override: Optional[str] = None
+    source: str = ""
 
     def __post_init__(self) -> None:
         if self.content_type not in VALVE_MATRIX:

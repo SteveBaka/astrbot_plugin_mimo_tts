@@ -202,6 +202,7 @@ async def _create_and_send(
                 uid=uid,
                 content_type=CONTENT_CREATIVE,
                 settings_override={"style_hint": style} if style else None,
+                source="creative",
             )
         )
         if await send_audio(event, audio_path):
