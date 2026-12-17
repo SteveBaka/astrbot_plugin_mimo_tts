@@ -2,25 +2,26 @@
 
 from __future__ import annotations
 
-import re
-import time
+import os
+import sys
+
+# 通用子包目录（core/handlers/tts/voice）在多插件环境下易发生命名空间碰撞
+sys.path.insert(0, os.path.dirname(__file__))
+
 from functools import partial
 from pathlib import Path
 from typing import Optional
 
+from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.provider import LLMResponse
 from astrbot.api.star import Context, Star, StarTools
 
-from .core.adaptive_tts import CONTENT_LLM_REPLY, should_auto_tts
 from .core.config import ConfigManager, migrate_sing_styles
-from .core.constants import SEGMENT_PATTERNS, SKIP_PATTERNS
 from .core.director_characters import CharacterStore
-from .core.plugin_logger import PluginLogger
-from .core.polish import polish_text_with_llm
+from .core.plugin_bridge import PluginBridgeMixin
+from .core.log_reader import AstrBotLogReader, SYSTEM_PREFIX
 from .core.stream_compat import VoiceDedupStore
-from .core.synthesis_request import TTSRequest, prepare_text
-from .core.text_utils import should_skip, split_text
 from .core.user_state import UserStateManager
 from .handlers.auto_tts import handle_auto_tts
 from .handlers.characters import handle_char
@@ -65,12 +66,12 @@ from .handlers.voice import (
     handle_voices,
 )
 from .tts.sing import polish_lyrics_with_llm
-from .tts.synthesis import TTSSynthesizer, normalize_tts_mode, tts_mode_label
+from .tts.synthesis import TTSSynthesizer
 from .voice.voice_manager import VoiceManager
 from .webapi import register_web_apis
 
 
-class MiMoTTSPlugin(Star):
+class MiMoTTSPlugin(PluginBridgeMixin, Star):
     """AstrBot Plugin: MiMO TTS — fine-grained voice synthesis with emotion control."""
 
     def __init__(self, context: Context, config: Optional[dict] = None):
@@ -96,9 +97,7 @@ class MiMoTTSPlugin(Star):
         )
         self.synth.director_characters = self.director_characters
 
-        # ── Plugin logger (WebUI log page) ──
-        self.plog = PluginLogger(self._data_dir, config_ref=self.config)
-        self.plog.cleanup_old_logs()
+        self.log_reader = AstrBotLogReader()
 
         self.user_state.load()
         self.user_state.cleanup_temp_dir()
@@ -106,168 +105,9 @@ class MiMoTTSPlugin(Star):
 
         register_web_apis(context, self)
 
-    # ── Shared accessors (used by handlers via plugin instance) ──
-
-    @property
-    def _user_format(self) -> dict[str, str]:
-        return self.user_state.user_format
-
-    @property
-    def _state_file(self) -> Path:
-        return self.user_state._state_file
-
-    @property
-    def _nl_sing_last(self) -> dict[str, float]:
-        """自然语言唱歌冷却时间戳（存储与淘汰归 user_state 管）。"""
-        return self.user_state.nl_sing_last
-
-    def _get_user_settings(self, uid: str) -> dict:
-        return self.user_state.get_settings(uid, normalize_tts_mode)
-
-    def _get_event_settings(self, event: AstrMessageEvent) -> tuple[str, dict]:
-        return self.user_state.get_event_settings(event, normalize_tts_mode)
-
-    def _should_send_text_with_tts(self, uid: str) -> bool:
-        return self.user_state.should_send_text_with_tts(uid, normalize_tts_mode)
-
-    def _should_send_text_async(self, uid: str) -> bool:
-        return self.user_state.should_send_text_async(uid, normalize_tts_mode)
-
-    def _segmentation_enabled(self, uid: str) -> bool:
-        return self.user_state.segmentation_enabled(uid, normalize_tts_mode)
-
-    def _voice_polish_enabled(self, uid: str) -> bool:
-        return self.user_state.voice_polish_enabled(uid, normalize_tts_mode)
-
-    def _get_effective_audio_format(self, uid: str) -> str:
-        return self.user_state.get_effective_audio_format(uid)
-
-    def _should_auto_tts(self, event: AstrMessageEvent, uid: str) -> bool:
-        """统一自动配音决策（出音来源 OR 合成）。"""
-        return should_auto_tts(self, event, uid)
-
-    def _resolve_voice(self, voice_id: str) -> str:
-        return self.synth.resolve_voice(voice_id)
-
-    def _normalize_tts_mode(self, mode: Optional[str]) -> str:
-        return normalize_tts_mode(mode)
-
-    def _resolve_tts_mode(self, uid: str) -> str:
-        return normalize_tts_mode(self._get_user_settings(uid).get("tts_mode"))
-
-    def _tts_mode_label(self, mode: str) -> str:
-        return tts_mode_label(mode)
-
-    def _ensure_provider(self):
-        return self.synth.ensure_provider()
-
-    def _persist_current_state(self) -> None:
-        self.user_state.persist()
-
-    def _restore_user_state(self, uid: str) -> None:
-        self.user_state.restore(uid)
-
-    def _reset_persistent_state(self) -> None:
-        self.user_state.reset_all()
-
-    def _resolve_clone_audio_path(self, raw_path: str) -> Path:
-        return self.synth.resolve_clone_audio_path(raw_path)
-
-    def _split_text(self, text: str) -> list[str]:
-        return split_text(
-            text,
-            self.config.segment_pattern,
-            SEGMENT_PATTERNS,
-            self.config.segment_max_count,
-        )
-
-    def _should_skip(self, text: str) -> bool:
-        return should_skip(
-            text,
-            self.config.min_text_length,
-            self.config.max_text_length,
-            SKIP_PATTERNS,
-        )
-
-    async def _polish_text_with_llm(self, text: str, uid: str) -> str:
-        """Use LLM to inject MiMO audio tags into text before TTS."""
-        return await polish_text_with_llm(self, text, uid)
-
-    async def _prepare_tts_text(
-        self,
-        text: str,
-        uid: str,
-        content_type: str = CONTENT_LLM_REPLY,
-        polish_enabled: Optional[bool] = None,
-        force_polish: bool = False,
-    ) -> str:
-        """按内容类型矩阵决定是否润色（判断只在这一处）。
-
-        polish_enabled 供 WebUI 试听这类「单次请求自带开关」的入口覆盖会话设置；
-        force_polish 让调用方的显式勾选优先于矩阵默认值。
-        """
-        if polish_enabled is None:
-            polish_enabled = self._voice_polish_enabled(uid)
-        return await prepare_text(
-            text,
-            content_type,
-            polish_enabled=polish_enabled,
-            polisher=lambda t: self._polish_text_with_llm(t, uid),
-            force_polish=force_polish,
-        )
-
-    async def _synthesize(self, request: TTSRequest) -> Optional[Path]:
-        """所有入口的统一合成出口。"""
-        return await self._do_tts(
-            request.text,
-            request.uid,
-            format_override=request.format_override,
-            emotion_override=request.emotion_override,
-            settings_override=request.settings_override,
-            content_type=request.content_type,
-        )
-
-    async def _do_tts(
-        self,
-        text: str,
-        uid: str,
-        format_override: Optional[str] = None,
-        emotion_override: Optional[str] = None,
-        settings_override: Optional[dict] = None,
-        content_type: str = CONTENT_LLM_REPLY,
-    ) -> Optional[Path]:
-        """Run TTS and return the audio file path."""
-        self.plog.info("TTS", f"合成开始 uid={uid} len={len(text)}")
-        self.synth.last_first_audio = None
-        try:
-            audio_path = await self.synth.do_tts(
-                text=text,
-                uid=uid,
-                get_user_settings=self._get_user_settings,
-                get_effective_audio_format=self._get_effective_audio_format,
-                format_override=format_override,
-                emotion_override=emotion_override,
-                settings_override=settings_override,
-                content_type=content_type,
-            )
-        except Exception as e:
-            self.plog.error("TTS", f"合成失败: {e}")
-            raise
-        if audio_path:
-            size_kb = round(audio_path.stat().st_size / 1024, 1)
-            self.plog.info("TTS", f"合成完成 {size_kb}KB → {audio_path.name}")
-            self.user_state.recent_files.append((time.time(), audio_path))
-            self.user_state.cleanup_recent_files()
-            # 导演 once：只消费 pending；sticky 常驻层保留（失败保留便于重试）
-            uset = self._get_user_settings(uid)
-            if str(uset.get("director_pending") or "").strip():
-                uset["director_pending"] = ""
-                self._persist_current_state()
-        return audio_path
-
     async def terminate(self) -> None:
         """Clean up resources when unloaded."""
-        self.plog.info("Lifecycle", "插件卸载，清理资源")
+        logger.info("%s 插件卸载，清理资源", SYSTEM_PREFIX)
         await self.synth.close_provider()
 
     @filter.on_decorating_result(priority=100)
@@ -335,7 +175,7 @@ class MiMoTTSPlugin(Star):
 
     @filter.command("direct")
     async def cmd_direct(self, event: AstrMessageEvent):
-        """导演模式 /direct <场景|角色名|三维稿> | once | off — 设置本对话朗读场景"""
+        """导演模式 /direct <场景|角色名|场景档案名|三维稿> | once | off — 设置本对话朗读场景（含风格档案默认场景兜底）"""
         async for item in handle_direct(self, event):
             yield item
 
@@ -559,24 +399,3 @@ class MiMoTTSPlugin(Star):
         """查看当前会话 TTS 配置"""
         async for item in handle_ttsconfig(self, event):
             yield item
-
-    # ── Helpers (private) ──
-
-    @staticmethod
-    def _parse_opt(text: str, flag: str) -> tuple[str, str]:
-        """Parse -flag value from text. Returns (remaining_text, value)."""
-        m = re.search(rf"{flag}\s+(\S+)", text)
-        if m:
-            val = m.group(1).strip('"').strip("'")
-            return text[: m.start()].strip() + " " + text[m.end() :].strip(), val
-        return text, ""
-
-    @staticmethod
-    def _parse_cmd(event: AstrMessageEvent, cmd: str) -> str:
-        """从消息中提取命令参数部分（兼容 @bot 后缀与无斜杠写法）。"""
-        raw = str(event.message_str or "").strip()
-        base = cmd.lstrip("/")
-        m = re.match(rf"^/?{re.escape(base)}(?:@[^\s]+)?(?:\s+|$)", raw, re.IGNORECASE)
-        if m:
-            return raw[m.end() :].strip()
-        return raw[len(cmd) :].strip()
