@@ -1,7 +1,7 @@
 {
   "views": {
     "studio": {
-      "title": "Voice Studio",
+      "title": "MiMO TTS Voice Studio",
       "description": "MiMO TTS 语音合成 · 音色管理 · 会话配置"
     }
   }

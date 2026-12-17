@@ -3,22 +3,69 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Voice Studio - MiMO TTS</title>
-  <!-- ?v= 防 Dashboard WebView 缓存旧 app.js（用日期避免与插件版本号耦合） -->
-  <link rel="stylesheet" href="./style.css?v=20261214-1">
-  <style>
-    #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0b0d13;z-index:9999;transition:opacity .3s}
-    #loading .dot{width:8px;height:8px;border-radius:50%;background:#6c8aff;margin:0 4px;animation:pulse 1.2s ease-in-out infinite}
-    #loading .dot:nth-child(2){animation-delay:.2s}
-    #loading .dot:nth-child(3){animation-delay:.4s}
-    @keyframes pulse{0%,80%,100%{opacity:.3;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}
-  </style>
+  <title>MiMO TTS Voice Studio</title>
+  <link rel="stylesheet" href="./styles/tokens.css?v=20261217-3">
+  <link rel="stylesheet" href="./styles/universe.css?v=20261217-3">
+  <link rel="stylesheet" href="./styles/components.css?v=20261217-3">
 </head>
 <body>
-  <div id="loading"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
+  <div class="universe-stage" aria-hidden="true">
+    <div class="nebula-layer"></div>
+    <div class="milkyway-ribbon"></div>
+    <div class="tech-grid"></div>
+    <canvas id="starfield"></canvas>
+    <svg class="cosmos-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <radialGradient id="planetFade" cx="35%" cy="30%" r="70%">
+          <stop offset="0%" stop-color="#9be7ff" stop-opacity="0.34"/>
+          <stop offset="55%" stop-color="#1e40af" stop-opacity="0.16"/>
+          <stop offset="100%" stop-color="#02050d" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <circle id="orb-a" cx="1140" cy="210" r="480" fill="none" stroke="rgba(120,185,255,0.12)" stroke-width="1"/>
+      <circle id="orb-b" cx="1140" cy="210" r="320" fill="none" stroke="rgba(92,225,230,0.10)" stroke-width="1" stroke-dasharray="4 8"/>
+      <g id="planet-far" opacity="0">
+        <circle cx="1140" cy="210" r="54" fill="url(#planetFade)" stroke="rgba(120,185,255,0.20)" stroke-width="1"/>
+        <ellipse cx="1140" cy="210" rx="94" ry="20" transform="rotate(-18 1140 210)" fill="none" stroke="rgba(92,225,230,0.26)" stroke-width="1"/>
+      </g>
+    </svg>
+  </div>
+
+  <div id="boot-hud" aria-label="系统启动遥测">
+    <div class="reticle-frame">
+      <div class="hud-top-bar">
+        <span id="boot-stage-label">STAGE 01 // IGNITING STARFIELD</span>
+        <span class="pct" id="boot-pct">06%</span>
+      </div>
+      <div class="boot-core-row">
+        <div class="holo-emblem">
+          <img src="./logo.png" alt="MiMO TTS">
+          <div class="holo-scanline"></div>
+        </div>
+        <div class="cipher-col">
+          <div class="cipher-kicker">VOICE STUDIO // TELEMETRY BOOT</div>
+          <div class="cipher-title" id="cipher-main">MIMO TTS VOICE STUDIO</div>
+          <div class="cipher-sub" id="cipher-sub">ORBITAL ACOUSTIC TELEMETRY // LINK SYNC</div>
+        </div>
+      </div>
+      <div class="stage-track">
+        <div class="progress-rail">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <div class="stage-ticks" id="stage-ticks">
+          <span data-at="0.05">01 STARFIELD</span>
+          <span data-at="0.35">02 ORBITS</span>
+          <span data-at="0.70">03 PLANETS</span>
+          <span data-at="0.95">04 BRIDGE</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="app"></div>
-  <script src="./vue.min.js?v=20261214-1"></script>
-  <script src="./vue-router.min.js?v=20261214-1"></script>
-  <script src="./app.js?v=20261214-1"></script>
+
+  <script src="./vue.min.js?v=20261217-3"></script>
+  <script src="./vue-router.min.js?v=20261217-3"></script>
+  <script type="module" src="./main.js?v=20261217-3"></script>
 </body>
 </html>

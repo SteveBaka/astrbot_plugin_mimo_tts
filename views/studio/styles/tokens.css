@@ -1,0 +1,124 @@
+:root {
+  --bg: #02050c;
+  --bg-elevated: rgba(4, 8, 18, 0.86);
+  --panel: rgba(7, 12, 24, 0.82);
+  --panel-strong: rgba(9, 16, 32, 0.92);
+  --panel-inner: rgba(4, 8, 18, 0.74);
+  --panel-hover: rgba(12, 22, 44, 0.88);
+  --input-bg: rgba(3, 7, 16, 0.88);
+  --input-bg-disabled: rgba(8, 14, 28, 0.55);
+
+  --ice: #e6f1ff;
+  --text-secondary: #9db0ce;
+  --steel: #647aa0;
+  --muted: #3e5070;
+
+  --cyan: #5ce1e6;
+  --blue: #38bdf8;
+  --indigo: #818cf8;
+  --mint: #34d399;
+  --amber: #f59e0b;
+  --signal: #ff5e42;
+  --danger: #f87171;
+
+  --line: rgba(120, 185, 255, 0.16);
+  --line-soft: rgba(120, 185, 255, 0.10);
+  --line-hi: rgba(92, 225, 230, 0.48);
+  --line-focus: rgba(92, 225, 230, 0.72);
+
+  --shadow-hud: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(186, 230, 253, 0.12);
+  --shadow-card: 0 12px 30px rgba(0, 0, 0, 0.36);
+
+  --sidebar-bg: rgba(4, 8, 18, 0.86);
+  --backdrop-bg: rgba(2, 5, 12, 0.78);
+  --grid-line: rgba(120, 185, 255, 0.034);
+  --star-rgb: 198, 232, 255;
+
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --mono: "SF Mono", "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
+
+  /* 驱动宇宙舞台显影进度 0 -> 1 */
+  --p: 0;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #eef3fa;
+  --bg-elevated: rgba(244, 248, 254, 0.92);
+  --panel: rgba(255, 255, 255, 0.86);
+  --panel-strong: rgba(255, 255, 255, 0.96);
+  --panel-inner: rgba(240, 246, 253, 0.88);
+  --panel-hover: rgba(232, 242, 253, 0.96);
+  --input-bg: rgba(255, 255, 255, 0.96);
+  --input-bg-disabled: rgba(226, 234, 246, 0.72);
+
+  --ice: #0f1b2e;
+  --text-secondary: #394b66;
+  --steel: #546885;
+  --muted: #8294b0;
+
+  --cyan: #0891b2;
+  --blue: #0284c7;
+  --indigo: #4f46e5;
+  --mint: #059669;
+  --amber: #d97706;
+  --signal: #e5482e;
+  --danger: #dc2626;
+
+  --line: rgba(15, 45, 90, 0.14);
+  --line-soft: rgba(15, 45, 90, 0.08);
+  --line-hi: rgba(8, 145, 178, 0.48);
+  --line-focus: rgba(2, 132, 199, 0.75);
+
+  --shadow-hud: 0 20px 52px rgba(15, 35, 70, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-card: 0 8px 24px rgba(15, 35, 70, 0.07);
+
+  --sidebar-bg: rgba(246, 250, 255, 0.92);
+  --backdrop-bg: rgba(15, 27, 46, 0.42);
+  --grid-line: rgba(15, 45, 90, 0.045);
+  --star-rgb: 2, 132, 199;
+
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--ice);
+  font-family: var(--font);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  width: 100%;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--line-hi);
+}
