@@ -17,7 +17,7 @@ from .director_assets import (
     DIRECTOR_USER_TEXT_HARD_MAX,
 )
 
-_GUIDANCE_SOURCES = frozenset({"manual", "builtin", "auto", "character"})
+_GUIDANCE_SOURCES = frozenset({"manual", "builtin", "auto", "character", "profile"})
 
 
 @dataclass
@@ -26,6 +26,7 @@ class ScenePackage:
 
     scene_name: str = ""
     character_id: str = ""
+    scene_profile_id: str = ""
     character: str = ""
     scene: str = ""
     guidance: str = ""
@@ -85,6 +86,7 @@ def sanitize_package(data: Any) -> Optional[ScenePackage]:
     pkg = ScenePackage(
         scene_name=str(raw.get("scene_name") or "").strip()[:40],
         character_id=str(raw.get("character_id") or "").strip()[:40],
+        scene_profile_id=str(raw.get("scene_profile_id") or "").strip()[:40],
         character=_strip_forbidden(raw.get("character") or "")[:200],
         scene=_strip_forbidden(raw.get("scene") or "")[:200],
         guidance=_strip_forbidden(raw.get("guidance") or "")[:400],

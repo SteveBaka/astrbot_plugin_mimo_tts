@@ -19,16 +19,19 @@ from ..core.director_characters import (
 from ..core.director_composer import format_director_status
 from ..core.director_package import dumps_package
 from ..core.director_parser import match_builtin_scene, parse_director_input
+from ..core.scene_profile import find_scene_profile, scene_profile_to_package
 
 DIRECTOR_USAGE = (
-    "用法: /direct <场景名|角色名|三维稿> — 设置会话常驻配置（sticky，持续生效）\n"
-    "     /direct once <场景名|角色名|三维稿> — 设置一次性配置（pending，优先于常驻，用尽回落）\n"
-    "     /direct — 查看当前导演配置\n"
+    "用法: /direct <场景名|角色名|场景档案名|三维稿> — 设置会话常驻配置（sticky，持续生效）\n"
+    "     /direct once <场景名|角色名|场景档案名|三维稿> — 设置一次性配置（pending，优先于常驻，用尽回落）\n"
+    "     /direct — 查看当前导演配置（含风格档案默认场景兜底）\n"
     "     /direct off — 清除常驻与一次性配置（有快照时恢复）\n"
     "     /direct off sticky|pending — 只清一层；两层都空后才恢复快照\n"
     "内置场景: " + "、".join(list_builtin_scene_names()) + "\n"
+    "场景档案：在 Voice Studio 音色页「场景档案」管理（可 AI 生成/从内置模板复制），档案名可直接用于 /direct\n"
+    "角色库：/char 管理（也可在音色页一键导入为风格档案），角色名可直接用于 /direct\n"
     "也可粘贴完整稿（角色：… / 场景：… / 指导：…）；"
-    "开启「LLM 自由解析」后可直接输入自然语言场景描述"
+    "开启「LLM 自由解析」后可直接输入自然语言场景描述；风格档案可设默认导演场景作为兜底"
 )
 
 
@@ -50,6 +53,22 @@ def _match_character(plugin, body: str):
     return character_to_package(entry), entry
 
 
+def _match_scene_profile(plugin, body: str):
+    """场景档案库精确匹配（内置场景优先；短名且无三维标签才查）。"""
+    if match_builtin_scene(body) or not looks_like_character_name(body):
+        return None
+    try:
+        pool = plugin.config.scene_profiles
+    except Exception:
+        pool = []
+    if not pool:
+        return None
+    entry = find_scene_profile(pool, body)
+    if not entry or not entry.get("enabled", True):
+        return None
+    return entry
+
+
 def _extract_args(event: AstrMessageEvent) -> str:
     raw = str(event.message_str or "").strip()
     m = re.match(r"^/?direct(?:@[^\s]+)?(?:\s+(?P<rest>.*))?$", raw, re.IGNORECASE)
@@ -68,7 +87,12 @@ async def handle_direct(plugin, event: AstrMessageEvent):
         return
 
     if not arg:
-        status = format_director_status(uset)
+        profile = plugin.config.get_voice_profile(
+            str(uset.get("profile_id", "") or "").strip()
+        )
+        status = format_director_status(
+            uset, profile=profile, scene_profiles=plugin.config.scene_profiles
+        )
         if status:
             yield MessageEventResult().message(f"当前导演配置:\n{status}")
         else:
@@ -127,19 +151,30 @@ async def handle_direct(plugin, event: AstrMessageEvent):
     body = body.lstrip("@").strip()
 
     voice_note = ""
-    matched_char = _match_character(plugin, body)
-    if matched_char:
-        pkg, entry = matched_char
-        voice_note = apply_character_binding(plugin, uset, entry)
+    pkg = None
+    scene_entry = _match_scene_profile(plugin, body)
+    if scene_entry:
+        pkg = scene_profile_to_package(scene_entry)
         logger.info(
-            "MiMO TTS: character apply uid=%s id=%s layer=%s voice=%s source=command",
+            "MiMO TTS: scene profile apply uid=%s id=%s layer=%s source=command",
             uid,
-            entry.get("id"),
+            scene_entry.get("id"),
             "pending" if mode == "once" else "sticky",
-            uset.get("voice") or entry.get("voice") or "",
         )
-    else:
-        pkg = parse_director_input(body)
+    if not pkg:
+        matched_char = _match_character(plugin, body)
+        if matched_char:
+            pkg, entry = matched_char
+            voice_note = apply_character_binding(plugin, uset, entry)
+            logger.info(
+                "MiMO TTS: character apply uid=%s id=%s layer=%s voice=%s source=command",
+                uid,
+                entry.get("id"),
+                "pending" if mode == "once" else "sticky",
+                uset.get("voice") or entry.get("voice") or "",
+            )
+        else:
+            pkg = parse_director_input(body)
     if not pkg and plugin.config.get("director_parse_llm", False):
         from ..core.director_llm import parse_director_with_llm
 
@@ -162,11 +197,23 @@ async def handle_direct(plugin, event: AstrMessageEvent):
             names = [e["name"] for e in store.list_enabled()[:8]]
             if names:
                 char_hint = "\n可用角色: " + "、".join(names)
+        scene_hint = ""
+        try:
+            scene_names = [
+                e["name"]
+                for e in plugin.config.scene_profiles
+                if e.get("enabled", True)
+            ][:8]
+            if scene_names:
+                scene_hint = "\n可用场景档案: " + "、".join(scene_names)
+        except Exception:
+            scene_hint = ""
         yield MessageEventResult().message(
             "无法识别该场景。\n"
             "可用内置场景: "
             + "、".join(list_builtin_scene_names())
             + char_hint
+            + scene_hint
             + "\n或使用三维稿:\n角色：…\n场景：…\n指导：…\n"
             + tail
         )
@@ -184,12 +231,13 @@ async def handle_direct(plugin, event: AstrMessageEvent):
         uset["director_pending"] = payload
     plugin._persist_current_state()
     logger.info(
-        "MiMO TTS: director set uid=%s layer=%s scene=%s source=%s character_id=%s",
+        "MiMO TTS: director set uid=%s layer=%s scene=%s source=%s character_id=%s scene_profile_id=%s",
         uid,
         "sticky" if mode == "session" else "pending",
         pkg.scene_name or "(custom)",
         pkg.guidance_source,
         pkg.character_id or "-",
+        pkg.scene_profile_id or "-",
     )
     msg = format_director_applied(
         plugin,

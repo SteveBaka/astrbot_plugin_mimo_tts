@@ -21,6 +21,7 @@ from ..core.constants import (
     SUPPORTED_EMOTIONS,
     TTS_PRESETS,
 )
+from ..core.director_composer import director_status_label
 
 
 async def handle_ttsformat(plugin, event: AstrMessageEvent):
@@ -73,11 +74,19 @@ async def handle_ttsconfig(plugin, event: AstrMessageEvent):
         else "(未绑定档案)"
     )
     mode = plugin._resolve_tts_mode(uid)
+    director_line = director_status_label(
+        plugin.config.get("director_enabled", False),
+        uset,
+        characters=getattr(plugin, "director_characters", None),
+        scene_profiles=plugin.config.scene_profiles,
+        profile=profile,
+    )
     lines = [
         f"MiMO TTS 配置状态: {status}",
         f"模型: {plugin.config.get('model', 'mimo-v2.5-tts')}",
         f"音色人格: {persona_line}",
         f"输出模式: {plugin._tts_mode_label(mode)} ({mode})",
+        f"导演模式: {director_line}",
         "── 你的当前设置 ──",
         f"情感: {uset['emotion'] or '(自动)'}",
         f"语速: {uset['speed']}  音高: {uset['pitch']:+d}",

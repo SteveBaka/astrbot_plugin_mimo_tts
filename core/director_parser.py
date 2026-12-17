@@ -83,6 +83,7 @@ def match_builtin_scene(text: str) -> Optional[ScenePackage]:
             "character": item["character"],
             "scene": item["scene"],
             "guidance": item["guidance"],
+            "style_words": item.get("style_words", ()),
             "guidance_source": "builtin",
         }
     )
