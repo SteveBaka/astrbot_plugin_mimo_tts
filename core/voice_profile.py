@@ -17,6 +17,13 @@ import json
 import re
 from typing import Any, Optional
 
+from .director_package import ScenePackage, sanitize_package
+from .scene_profile import (
+    find_scene_profile,
+    normalize_style_words,
+    scene_profile_to_package,
+)
+
 # 档案覆盖的声音表现字段；未列出的会话字段不受档案影响。
 # 字段名与合成链路实际读取的键一致（含 clone/design 的 override 键），
 # 这样 apply_voice_profile 直接产生生效值，无需中间映射。
@@ -37,6 +44,17 @@ VOICE_PROFILE_FIELDS: tuple[str, ...] = (
 # 空值语义：这些值视为「不覆盖」，留给会话/全局决定。
 _SPEED_UNSET = 0
 _PITCH_UNSET = None
+
+# 导演场景字段不进 VOICE_PROFILE_FIELDS：它们不直接覆盖会话同名字段，
+# 而是作为导演注入的兜底层（优先级：/direct pending > sticky > 档案导演）。
+VOICE_PROFILE_DIRECTOR_FIELDS: tuple[str, ...] = (
+    "director_scene_id",
+    "director_scene_name",
+    "director_character",
+    "director_scene",
+    "director_guidance",
+    "director_style_words",
+)
 
 # 能力声明：这个档案在哪些输出模式下有内容可读，仅作提示与校验，
 # 不进 VOICE_PROFILE_FIELDS——输出模式仍由会话/单次请求决定。
@@ -135,8 +153,17 @@ def normalize_voice_profile(entry: Any) -> Optional[dict]:
         "sing_style": str(entry.get("sing_style", "") or "").strip()[:800],
         "tts_mode": str(entry.get("tts_mode", "") or "").strip()[:16],
         "source_persona_id": str(entry.get("source_persona_id", "") or "").strip()[:64],
+        "source_character_id": str(entry.get("source_character_id", "") or "").strip()[:40],
         "notes": str(entry.get("notes", "") or "").strip()[:500],
         "modes": _normalize_modes(entry.get("modes")),
+        "director_scene_id": str(entry.get("director_scene_id", "") or "").strip()[:40],
+        "director_scene_name": str(entry.get("director_scene_name", "") or "").strip()[:40],
+        "director_character": str(entry.get("director_character", "") or "").strip()[:200],
+        "director_scene": str(entry.get("director_scene", "") or "").strip()[:200],
+        "director_guidance": str(entry.get("director_guidance", "") or "").strip()[:400],
+        "director_style_words": normalize_style_words(
+            entry.get("director_style_words"), 8
+        ),
     }
 
 
@@ -258,6 +285,46 @@ def apply_voice_profile(uset: dict, profile: Optional[dict]) -> dict:
     if not overrides:
         return uset
     return {**uset, **overrides}
+
+
+def profile_director_package(
+    profile: Optional[dict],
+    scene_profiles: Optional[list[dict]] = None,
+) -> Optional[ScenePackage]:
+    """从风格档案解析默认导演场景包（档案导演层）。
+
+    ``director_scene_id`` 优先：命中场景档案库时展开其最新内容；未命中或未设置
+    时回退档案内联的导演字段。无任何导演内容返回 None。
+    """
+    if not profile:
+        return None
+    scene_id = str(profile.get("director_scene_id", "") or "").strip()
+    if scene_id and scene_profiles:
+        entry = find_scene_profile(scene_profiles, scene_id)
+        if entry:
+            pkg = scene_profile_to_package(entry)
+            if pkg:
+                return pkg
+
+    character = str(profile.get("director_character", "") or "").strip()
+    scene = str(profile.get("director_scene", "") or "").strip()
+    guidance = str(profile.get("director_guidance", "") or "").strip()
+    words = profile.get("director_style_words") or []
+    if isinstance(words, str):
+        words = normalize_style_words(words, 8)
+    if not (character or scene or guidance or words):
+        return None
+    return sanitize_package(
+        {
+            "scene_name": str(profile.get("director_scene_name", "") or "").strip()
+            or str(profile.get("name", "") or "").strip(),
+            "character": character,
+            "scene": scene,
+            "guidance": guidance,
+            "style_words": words,
+            "guidance_source": "profile",
+        }
+    )
 
 
 def profile_mode_allowed(profile: Optional[dict], mode: str) -> bool:

@@ -34,20 +34,24 @@ async def handle_nl_voice(plugin, event: AstrMessageEvent) -> None:
 
     uid, _ = plugin._get_event_settings(event)
     event.stop_event()
-    logger.info(
+    logger.debug(
         "MiMO TTS: nl_voice matched uid=%s chars=%d text=%r",
         uid,
         len(content),
         content[:40],
     )
-    plugin.plog.info("NL Voice", f"语音朗读触发 uid={uid} len={len(content)}")
 
     try:
         audio_path = await plugin._synthesize(
-            TTSRequest(text=content, uid=uid, content_type=CONTENT_EXPLICIT_READ)
+            TTSRequest(
+                text=content,
+                uid=uid,
+                content_type=CONTENT_EXPLICIT_READ,
+                source="nl_voice",
+            )
         )
         if await send_audio(event, audio_path):
-            logger.info(
+            logger.debug(
                 "MiMO TTS: nl_voice voice sent uid=%s chars=%d path=%s",
                 uid,
                 len(content),

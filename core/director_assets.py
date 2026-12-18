@@ -52,12 +52,14 @@ def _scene(
     scene: str,
     guidance: str,
     keywords: tuple[str, ...] = (),
+    style_words: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     return {
         "name": name,
         "character": character,
         "scene": scene,
         "guidance": guidance,
+        "style_words": style_words,
         "keywords": keywords,
     }
 
@@ -137,6 +139,19 @@ BUILTIN_SCENES: dict[str, dict[str, Any]] = {
                 "- 咬字肌理：软，少重音。"
             ),
             keywords=("emo", "独白", "低落", "丧"),
+        ),
+        _scene(
+            "深夜电话聊天",
+            character="窝在被窝里跟喜欢的人打电话的二十岁女生，声音轻、尾音软，带点困意。",
+            scene="深夜卧室，关着灯，手机贴着耳边，周围很安静。",
+            guidance=(
+                "整体偏轻、偏慢，像怕吵醒别人，句间留一点气口。\n"
+                "- 语速与顿挫：慢，短句后稍停。\n"
+                "- 气声与实声：半气声，尾音收回。\n"
+                "- 咬字肌理：软、圆，不咬重音。"
+            ),
+            keywords=("深夜电话", "电话聊天", "深夜电话聊天", "被窝", "睡前电话"),
+            style_words=("温柔", "磁性", "气声", "困倦"),
         ),
     )
 }

@@ -99,7 +99,6 @@
 | `director_characters_enabled` | 启用角色库（`/direct <角色名>`、WebUI 角色下拉） | `false` |
 | `character_voice_policy` | 角色音色策略：`keep` / `force` | `keep` |
 | `character_mode_policy` | 角色输出模式策略：`keep` / `bind`（design 不绑定） | `keep` |
-| `character_require_voice` | 角色强制绑定音色（新建/编辑时校验） | `true` |
 | `director_characters` | 角色库（JSON 数组；保存即生效） | 内置示例 |
 | `clone_model` | 音色克隆模型 | `mimo-v2.5-tts-voiceclone` |
 | `clone_voice_id` | 克隆音色 ID | - |
@@ -109,7 +108,7 @@
 | `sing_styles` | 唱歌风格库（JSON，内置"小雪/小花"双组预设；tags 演绎词；style_tags 风格标签词；voice/speed/pitch 可选预设） | 内置示例 |
 | `sing_lyrics_polish` | 唱歌歌词 LLM 润色（关闭零影响） | `false` |
 | `sing_polish_llm_provider` | 唱歌润色 LLM Provider（留空回退通用润色 Provider） | 空 |
-| `sing_style_source` | 风格注入源（prompt=user 自然语言描述，默认，官方唱歌风格通道；tag=assistant 风格标签注入，实验；off=关闭风格注入） | `prompt` |
+| `sing_style_source` | 风格注入源（prompt=user 自然语言描述，默认，推荐；tag=仅收集风格标签写日志、不注入 assistant；off=仅 `(唱歌)`） | `prompt` |
 | `sing_polish_timeout` | 润色 LLM 超时（秒，0=不限） | `20` |
 | `sing_polish_cache_ttl` | 润色结果缓存（秒，0=关闭）；key 含模板/例句指纹，改 `sing_direct_prompt`/`sing_tag_prompt`/`style_examples` 后立即换缓存 | `600` |
 | `sing_tag_prompt` | 风格标签筛选提示词（专业筛选专家，`{style}`/`{text}` 占位符；留空用内置新模板） | 内置模板 |
@@ -143,12 +142,6 @@
 | `top_p` | 核采样阈值（0.01~1.0） | `0.95` |
 | `timeout` | API 请求超时（秒） | `60` |
 | `max_retries` | 失败重试次数 | `2` |
-| `enable_plugin_log` | 启用插件日志（WebUI 日志页，7 天滚动；改动需重载插件） | `false` |
-| `preset_gentle_female` | 预设·温柔女生 描述词 | 内置 |
-| `preset_serious_male` | 预设·严肃男声 描述词 | 内置 |
-| `preset_cute_girl` | 预设·可爱女孩 描述词 | 内置 |
-| `preset_storyteller` | 预设·讲故事 描述词 | 内置 |
-| `preset_news_anchor` | 预设·新闻播报 描述词 | 内置 |
 
 ### 输出模式说明
 
@@ -238,21 +231,24 @@
 /direct 深夜电台                 # 会话常驻（sticky，持续生效）
 /direct once 哄睡                # 仅下一次（pending，优先于常驻，用尽回落）
 /direct 小茵                     # 应用角色库角色（需开启「启用角色库」）
-/direct                          # 查看当前场景（两层分别显示）
+/direct 深夜电话聊天             # 应用场景档案库里的自定义场景（名称/id 精确匹配）
+/direct                          # 查看当前场景（两层分别显示，含风格档案默认场景兜底）
 /direct off                      # 清除常驻 + 一次性（有快照时恢复音色/模式）
 /direct off sticky|pending       # 只清一层；两层都空后才恢复快照
 /char                            # 列出角色库；/char show <名> 查看
 /char add|set|del <名>           # 管理员：维护角色（写回配置 JSON，保存即生效）
 ```
 
-- **双层**：会话常驻与「仅下一次」可同时存在；`once` 用尽后自动回到常驻场景  
+- **双层 + 档案兜底**：会话常驻与「仅下一次」可同时存在；`once` 用尽后自动回到常驻场景；两者都未设置时回落到当前风格档案的「导演场景」默认值；优先级：单次覆盖 > 一次性 > 常驻 > 档案默认
+- **场景风格档案库**：Voice Studio 音色页「场景档案」分区管理（与音色档案解耦，可新建/编辑/删除、从内置模板复制、AI 生成场景草稿，并可将已填字段逐项确认是否覆盖）；风格档案默认导演场景可引用场景档案；会话页/合成页导演控制台也直接可选场景档案
+- **旧角色库迁移**：音色页顶部「导入旧角色库」可将 `director_characters` 幂等导入为风格档案（`char_<id>`，保留原角色库兼容）
 - **角色库**（v2.4.1）：配置「导演模式 → 角色库」JSON 权威，**保存即生效**；`/direct <角色名>` 应用  
 - **音色/模式策略**：`character_voice_policy`（keep/force）、`character_mode_policy`（keep/bind）；改动前写快照  
 - 内置场景：深夜电台 / 哄睡 / 元气早安 / 古风叙事 / 新闻播报 / emo 独白  
 - 也可粘贴三维稿：`角色：…` / `场景：…` / `指导：…`  
 - 开启 **LLM 自由解析** 后可直接输入自然语言场景描述  
 - 注入 **default / 克隆 / 唱歌** 的 user 控制通道；**design 不注入**  
-- **Voice Studio**：合成页「导演模式（控制台）」与会话管理编辑区均可应用/分层清除；列表展示「常驻：… · 一次性：…」与进入前快照，与命令同一会话状态  
+- **Voice Studio**：合成页「导演模式（控制台）」与会话管理编辑区均可应用/分层清除；列表展示「常驻：… · 一次性：…」、档案默认场景兜底与进入前快照，与命令同一会话状态  
 
 ### 唱歌风格组（管理）
 ```

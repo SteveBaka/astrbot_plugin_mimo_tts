@@ -378,8 +378,8 @@ async def polish_lyrics_with_llm(
                 " ".join(words),
                 ttl,
             )
-            plugin.plog.info(
-                "Polish", "风格标签筛选 uid=%s -> %s" % (uid, " ".join(words))
+            logger.debug(
+                "MiMO TTS: style tag select uid=%s -> %s", uid, " ".join(words)
             )
             return " ".join(words)
         # direct：画面感演唱描述清洗（剥标签 + 长度上限）
@@ -395,19 +395,32 @@ async def polish_lyrics_with_llm(
                 direction,
                 ttl,
             )
-            plugin.plog.info(
-                "Polish", "演唱描述 uid=%s %d 字（user 通道）" % (uid, len(direction))
+            logger.debug(
+                "MiMO TTS: sing direction uid=%s %d chars (user channel)",
+                uid,
+                len(direction),
             )
             return direction
-        logger.info("MiMO TTS: empty polish direction, skip")
+        logger.debug("MiMO TTS: empty polish direction, skip")
         return ""
     except asyncio.TimeoutError:
+        from ..core.log_reader import format_polish_warn
+
         logger.warning(
-            "MiMO TTS: lyrics polish (purpose=%s) timeout after %ss, skip",
-            purpose,
-            timeout,
+            format_polish_warn(
+                uid=uid,
+                reason=f"歌词润色 ({purpose}) 超时 ({timeout}s)",
+                timeout_s=timeout,
+            )
         )
         return ""
     except Exception as e:
-        logger.warning("MiMO TTS: lyrics polish (purpose=%s) failed: %s", purpose, e)
+        from ..core.log_reader import format_polish_warn
+
+        logger.warning(
+            format_polish_warn(
+                uid=uid,
+                reason=f"歌词润色 ({purpose}) 失败: {e}",
+            )
+        )
         return ""

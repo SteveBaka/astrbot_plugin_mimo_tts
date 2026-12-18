@@ -187,6 +187,7 @@ async def _sing_and_send(plugin, event, lyrics: str, uid: str, overrides: dict) 
                 uid=uid,
                 content_type=CONTENT_EXPLICIT_SING,
                 settings_override=overrides,
+                source="nl_sing",
             )
         )
         if not await send_audio(event, audio_path):

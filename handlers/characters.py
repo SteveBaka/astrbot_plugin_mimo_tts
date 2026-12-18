@@ -18,7 +18,8 @@ CHAR_USAGE = (
     "  /char set <名> name=… voice=… character=… guidance=… scene=… enabled=true|false\n"
     "  /char del <名> — 删除角色（管理员）\n"
     "应用角色: /direct <角色名> 或 /direct once <角色名>\n"
-    "也可在插件配置「导演模式 → 角色库」JSON 中维护，保存即生效"
+    "也可在插件配置「导演模式 → 角色库」JSON 中维护，保存即生效；\n"
+    "旧角色可在 Voice Studio 音色页「导入旧角色库」迁移为风格档案；多场景语境在「场景档案」管理"
 )
 
 

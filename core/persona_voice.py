@@ -19,6 +19,8 @@ from typing import Any, Optional
 
 from astrbot.api import logger
 
+from .scene_profile import normalize_style_words
+
 # 官方预置音色（mimo-v2.5-tts），编译时作为候选单约束 LLM 选择
 _PRESET_VOICES = "mimo_default / 冰糖 / 茉莉 / 苏打 / 白桦 / Mia / Chloe / Milo / Dean"
 
@@ -39,13 +41,20 @@ COMPILE_PROMPT_FULL = (
     f'  "voice": "从 {_PRESET_VOICES} 中选最贴合的一个",\n'
     '  "emotion": "一个情绪词，如 温柔/开心/平静/深沉/活泼/悲伤/严肃/俏皮",\n'
     '  "speed": 0.9,\n'
-    '  "pitch": 0\n'
+    '  "pitch": 0,\n'
+    '  "director_character": "导演场景的角色身份，1 句、30 字内，贴合人格，不写身体动作",\n'
+    '  "director_scene": "导演默认场景/语境，1 句、40 字内，可空字符串",\n'
+    '  "director_guidance": "导演表演指导，60~120 字，可含语速与顿挫、气声与实声、'
+    "咬字肌理要点；不写身体动作，不使用 [] 或 () 标签\",\n"
+    '  "director_style_words": ["从 磁性/温柔/深沉/轻快/治愈/清冷 中选 2~4 个风格词"]\n'
     "}}\n\n"
     "规则：\n"
     "1. speed 取 0.5~2.0，pitch 取 -12~12\n"
     "2. style_hint 与 design_description 都要写，必须贴合人格，不要写与人格矛盾的特征\n"
-    "3. 不要输出音频标签（如 [轻笑]、(温柔)），标签由插件播报链路决定\n"
-    "4. 只输出 JSON"
+    "3. director_* 是可选导演场景字段（仅 default/克隆/唱歌注入，设计模式不注入）；"
+    "写清这个声音在什么语境下怎么表演，不要与 style_hint 重复堆砌同义词\n"
+    "4. 不要输出音频标签（如 [轻笑]、(温柔)），标签由插件播报链路决定\n"
+    "5. 只输出 JSON"
 )
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
@@ -208,6 +217,11 @@ def _normalize_compile_payload(data: dict, persona_id: str) -> dict:
     except (TypeError, ValueError):
         pitch = 0
 
+    director_character = str(data.get("director_character", "") or "").strip()[:200]
+    director_scene = str(data.get("director_scene", "") or "").strip()[:200]
+    director_guidance = str(data.get("director_guidance", "") or "").strip()[:400]
+    director_words = normalize_style_words(data.get("director_style_words"), 8)
+
     payload = {
         "name": name,
         "speed": speed,
@@ -218,6 +232,10 @@ def _normalize_compile_payload(data: dict, persona_id: str) -> dict:
         "preview_text": str(data.get("preview_text", "") or "").strip()[:300],
         "voice": str(data.get("voice", "") or "").strip()[:64],
         "emotion": str(data.get("emotion", "") or "").strip()[:20],
+        "director_character": director_character,
+        "director_scene": director_scene,
+        "director_guidance": director_guidance,
+        "director_style_words": director_words,
     }
     return payload
 

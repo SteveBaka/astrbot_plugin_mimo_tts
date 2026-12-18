@@ -62,11 +62,11 @@ async def _synthesize(
                 uid=uid,
                 content_type=CONTENT_LLM_REPLY,
                 emotion_override=_emotion_override(plugin, uset, emo_base_text),
+                source="segment",
             )
         )
     except Exception as e:
         logger.warning("MiMO TTS: segment TTS failed: %s", e)
-        plugin.plog.error("TTS", f"分段合成失败: {e}")
         return None
 
 
@@ -188,15 +188,15 @@ async def execute_segmented_reply(
             "segment text not re-sent"
         )
 
-    plugin.plog.info(
-        "Segmentation",
-        f"分段 uid={uid} 段数={len(plans)} "
-        f"命中={sum(1 for p in plans if p.want_voice)} "
-        f"prob={plugin.config.segment_voice_probability} "
-        f"text={'on' if text_enabled else 'off'} async={'on' if text_async else 'off'} "
-        f"fallback={'on' if fallback_enabled else 'off'} "
-        f"display_polished={'on' if display_polished else 'off'} "
-        f"text_already_sent={text_already_sent}",
+    logger.debug(
+        "MiMO TTS: segment plan uid=%s total=%d voice=%d prob=%s text=%s async=%s fallback=%s",
+        uid,
+        len(plans),
+        sum(1 for p in plans if p.want_voice),
+        plugin.config.segment_voice_probability,
+        text_enabled,
+        text_async,
+        fallback_enabled,
     )
 
     pending_voices: list[tuple[str, bool]] = []

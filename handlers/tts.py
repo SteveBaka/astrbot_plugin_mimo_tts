@@ -60,6 +60,7 @@ async def handle_mimo_say(plugin, event: AstrMessageEvent):
                 content_type=CONTENT_EXPLICIT_READ,
                 emotion_override=emo_override,
                 settings_override=overrides or None,
+                source="tts_cmd",
             )
         )
         if audio_path:
@@ -112,6 +113,7 @@ async def handle_sing(plugin, event: AstrMessageEvent):
                 uid=uid,
                 content_type=CONTENT_EXPLICIT_SING,
                 settings_override=overrides,
+                source="sing_cmd",
             )
         )
         if audio_path:
@@ -133,7 +135,12 @@ async def handle_ttsraw(plugin, event: AstrMessageEvent):
     uid, _ = plugin._get_event_settings(event)
     try:
         audio_path = await plugin._synthesize(
-            TTSRequest(text=text, uid=uid, content_type=CONTENT_EXPLICIT_READ)
+            TTSRequest(
+                text=text,
+                uid=uid,
+                content_type=CONTENT_EXPLICIT_READ,
+                source="tts_cmd",
+            )
         )
         if audio_path:
             r = MessageEventResult()

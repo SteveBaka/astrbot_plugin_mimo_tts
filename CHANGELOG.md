@@ -1,5 +1,69 @@
 # CHANGELOG
 
+## 2026-12-17
+
+### 重构
+
+- **后端模块化拆分**：`main.py` 由 620 行降至 401 行，保留 `Star` 主类、生命周期、钩子、LLM 工具与命令路由；共享状态访问与统一合成入口拆至 `core/plugin_bridge.py`。
+- `webapi.py` 拆分为 `webapi/` 包：配置/健康、合成、音色资产、会话、日志、人格与档案、导演 API 各自独立，入口只负责导出与路由注册。
+- `core/config.py` 拆为 `config_presets.py`（纯预设/归一化）、`config_accessors.py`（只读属性）、`config_pools.py`（池 CRUD）与主配置类；`tts/synthesis.py` 拆出 `synthesis_common.py` 与 `voice_routing.py`；`tts/mimo_provider.py` 拆出 `mimo_streaming.py`；`core/log_reader.py` 拆出 `log_format.py`；`core/director_characters.py` 拆出 `director_binding.py`。原有模块继续导出兼容符号，外部调用路径不变。
+- **4.30.5 公共 API 基线**：WebUI 后端统一改用 `astrbot.api.web` 的 `json_response` / `request`，请求体改用 `await request.json()`、查询参数改用 `request.query`；`main.py` 补 `sys.path` 安全守卫（FIX-26）。元数据版本范围保持 `>=4.30,<5`（未使用 4.30.5 独占 API）。
+
+---
+
+## 2026-12-17
+
+### 新增
+
+- **`/ttsconfig` 导演模式状态**：新增一行「导演模式」，按状态显示 `未启用` / `已启用` / `已启用 · 场景档案「名称」`（解析会话一次性/常驻场景及风格档案默认场景）。
+
+### 配置
+
+- **`_conf_schema.json` 校对清理**：移除已失效的 `character_require_voice`（角色库现允许空 voice=不改会话音色）；修正唱歌润色/风格注入源、场景档案、风格档案优先级、导演模式识别范围、场景 AI 生成模型与超时等提示；补齐 `max_retries`、`creative_max_chars` 等说明；`director_parse_prompt` 改为多行文本。
+
+---
+
+## 2026-12-17
+
+### 新增
+
+- **内置场景模板「深夜电话聊天」**：表单填入模板时同步填入风格词（温柔、磁性、气声、困倦），`/direct 深夜电话聊天` / `睡前电话` 可直接命中内置场景包。
+
+---
+
+## 2026-12-17
+
+### 新增
+
+- **场景档案 AI 生成**：音色页「场景档案」编辑弹窗新增 AI 生成面板（自然语言描述 + 可选模型），后端 `POST scene-profiles/generate` 生成 `name/character/scene/guidance/style_words` 草稿并填入表单（不落库，改完点保存才写入）。
+- **空白优先 + 覆盖确认**：AI 生成、模板填入、人格助手编译/从描述填入风格档案时，空白字段直接填入；已填字段保留原值并在该输入框下方显示「覆盖 / 保留原值」提示，同时支持「全部覆盖 / 全部保留」。
+- **场景表单示例提示**：场景名称、角色身份、场景、表演指导、风格词、备注均补充示例占位与填写提示。
+- **导演控制台补齐**：合成工作台导演控制台新增「场景档案（自定义库）」下拉并展示风格档案默认场景兜底。
+
+### 修复
+
+- **弹窗内报错被遮挡**：toast 改为 `teleport to="body"` 且 `z-index: 1000`（原先在 `.bridge-shell` 的 z-index:2 层叠上下文中，被 `teleport to="body"` 的弹窗遮罩压在模糊背景后），修复场景保存报错等所有弹窗内提示不可见的问题。
+
+### 指令与文档
+
+- 同步 `/direct`、`/ttshelp`、`/char` 帮助文案与 `cmd_direct` 描述：支持「场景档案名」、查看档案默认场景兜底、引导至 Voice Studio 场景档案管理；README 导演模式章节同步更新。
+
+---
+
+## 2026-12-16
+
+> **风格档案融合导演场景 + 场景风格档案库基础**。
+
+### 新增
+
+- **风格档案默认导演场景**：档案新增可选字段 `director_scene_id`（引用场景档案）与内联 `director_character` / `director_scene` / `director_guidance` / `director_style_words`；导演注入优先级 `单次覆盖 > 会话一次性 > 会话常驻 > 档案默认场景`，design 模式仍不注入导演。
+- **场景风格档案库**：配置新增 `director_settings.scene_profiles`（底层 JSON，默认 `[]`）；Voice Studio 音色页新增「场景档案」分区，可新建/编辑/删除场景、从内置场景模板复制；会话导演区可直接选用场景档案，并可将自定义描述「存为场景档案」。
+- **旧角色库迁移**：`POST profiles/migrate-characters` 幂等把 `director_characters` 条目迁移为风格档案（`char_<id>`，保留原角色库兼容）；音色页显示「导入旧角色库」入口。
+- **人格助手**：编译草稿同时产出导演场景字段（角色/场景/指导/风格词），填充表单后可编辑再保存；运行时仍不读人格。
+- **API**：新增 `scene-profiles`、`scene-profiles/save`、`scene-profiles/delete`、`scene-profiles/from-text`、`profiles/migrate-characters`；`director/scenes` 返回 `scene_profiles`；`director/state` 返回 `profile` 兜底层信息。
+
+---
+
 ## 2026-10-31 v2.4.7
 
 > **配置持久化与配置面加固**（Issue #13）：WebUI/命令写入即落盘，重启不再丢 `api_key`、克隆风格池；默认模板单一来源；Studio 补齐克隆音色风格池编辑。

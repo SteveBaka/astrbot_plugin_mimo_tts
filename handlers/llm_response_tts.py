@@ -60,6 +60,7 @@ async def _send_voice(
             uid=uid,
             content_type=CONTENT_LLM_REPLY,
             emotion_override=emo_override,
+            source="stream_compat",
         )
     )
     # 流式首音：provider 已先落盘首个完整分片，先发它把首音提前；
@@ -174,17 +175,12 @@ async def handle_llm_response_tts(plugin, event: AstrMessageEvent, resp) -> None
                     "uid=%s",
                     uid,
                 )
-                plugin.plog.warn(
-                    "Segmentation",
-                    f"流式下降级为全文单音 uid={uid}（分段仅非流式生效）",
-                )
 
             tts_text = plain
             if polish_enabled:
-                logger.info(
+                logger.debug(
                     "MiMO TTS: voice polish in llm_response, calling LLM..."
                 )
-                plugin.plog.info("Polish", f"LLM 润色触发 uid={uid} (stream)")
                 tts_text = await plugin._prepare_tts_text(
                     plain, uid, CONTENT_LLM_REPLY
                 )
@@ -197,7 +193,6 @@ async def handle_llm_response_tts(plugin, event: AstrMessageEvent, resp) -> None
                 dedup.mark(uid, tts_text)
         except Exception as e:
             logger.warning("MiMO TTS: llm_response TTS failed: %s", e)
-            plugin.plog.error("TTS", f"流式自动合成失败: {e}")
 
     task = asyncio.create_task(_stream_postwork())
     tasks = getattr(plugin, "_stream_postwork_tasks", None)

@@ -1,0 +1,518 @@
+/* 统一深空舞台：启动阶段随 --p 逐层显影，进入主页后继续保留 */
+.universe-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--bg);
+  transition: background 0.35s ease;
+}
+
+.nebula-layer {
+  position: absolute;
+  inset: -15%;
+  opacity: calc(0.08 + var(--p) * 0.92);
+  transform: scale(calc(1.06 - var(--p) * 0.06));
+  transition: opacity 0.12s linear;
+  background:
+    radial-gradient(ellipse 68% 45% at 76% 18%, rgba(56, 189, 248, 0.14), transparent 62%),
+    radial-gradient(ellipse 58% 40% at 18% 84%, rgba(59, 130, 246, 0.10), transparent 60%),
+    radial-gradient(ellipse 40% 28% at 52% 48%, rgba(92, 225, 230, 0.06), transparent 65%);
+}
+
+:root[data-theme="light"] .nebula-layer {
+  background:
+    radial-gradient(ellipse 68% 45% at 76% 18%, rgba(14, 165, 233, 0.13), transparent 64%),
+    radial-gradient(ellipse 58% 40% at 18% 84%, rgba(59, 130, 246, 0.09), transparent 62%),
+    radial-gradient(ellipse 40% 28% at 52% 48%, rgba(6, 182, 212, 0.06), transparent 68%);
+}
+
+.milkyway-ribbon {
+  position: absolute;
+  inset: -32%;
+  transform: rotate(-24deg) scale(calc(0.94 + var(--p) * 0.06));
+  opacity: var(--p);
+  background:
+    radial-gradient(ellipse 78% 12% at 50% 50%, rgba(148, 210, 255, 0.13), rgba(37, 99, 235, 0.045) 50%, transparent 75%),
+    radial-gradient(ellipse 42% 5.5% at 52% 50%, rgba(226, 242, 255, 0.09), transparent 72%);
+}
+
+:root[data-theme="light"] .milkyway-ribbon {
+  background:
+    radial-gradient(ellipse 78% 12% at 50% 50%, rgba(14, 165, 233, 0.10), rgba(59, 130, 246, 0.04) 50%, transparent 75%),
+    radial-gradient(ellipse 42% 5.5% at 52% 50%, rgba(255, 255, 255, 0.45), transparent 72%);
+}
+
+.tech-grid {
+  position: absolute;
+  inset: 0;
+  opacity: calc(var(--p) * 0.85);
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 88% 82% at 58% 42%, black 22%, transparent 92%);
+  -webkit-mask-image: radial-gradient(ellipse 88% 82% at 58% 42%, black 22%, transparent 92%);
+}
+
+#starfield {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.cosmos-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+:root[data-theme="light"] .cosmos-svg #orb-a {
+  stroke: rgba(8, 145, 178, 0.18);
+}
+
+:root[data-theme="light"] .cosmos-svg #orb-b {
+  stroke: rgba(2, 132, 199, 0.14);
+}
+
+:root[data-theme="light"] .cosmos-svg #planet-far circle:first-child {
+  fill: rgba(224, 242, 254, 0.35);
+  stroke: rgba(8, 145, 178, 0.3);
+}
+
+:root[data-theme="light"] .cosmos-svg #planet-far ellipse {
+  stroke: rgba(8, 145, 178, 0.38);
+}
+
+/* 加载 HUD 浮层（冷峻航天标尺 + 全息切角 Logo 铭牌 + Cipher 乱码解锁） */
+#boot-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1), transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#boot-hud.deploying {
+  opacity: 0;
+  transform: scale(1.035);
+  pointer-events: none;
+}
+
+#boot-hud.hidden {
+  display: none;
+}
+
+.reticle-frame {
+  position: relative;
+  width: 560px;
+  max-width: 92vw;
+  padding: 28px 32px 24px;
+  background: linear-gradient(155deg, rgba(8, 14, 28, 0.80), rgba(4, 8, 17, 0.90));
+  border: 1px solid rgba(120, 185, 255, 0.24);
+  clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+  box-shadow: var(--shadow-hud);
+  backdrop-filter: blur(8px);
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.4s;
+}
+
+:root[data-theme="light"] .reticle-frame {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(240, 246, 254, 0.95));
+  border-color: rgba(8, 145, 178, 0.32);
+}
+
+#boot-hud.deploying .reticle-frame {
+  transform: translateY(-18px) scale(0.97);
+  border-color: var(--line-hi);
+}
+
+.reticle-frame::before,
+.reticle-frame::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+.reticle-frame::before {
+  top: 6px;
+  right: 6px;
+  border-top: 1.5px solid var(--cyan);
+  border-right: 1.5px solid var(--cyan);
+}
+
+.reticle-frame::after {
+  bottom: 6px;
+  left: 6px;
+  border-bottom: 1.5px solid var(--cyan);
+  border-left: 1.5px solid var(--cyan);
+}
+
+.hud-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 1.6px;
+  color: var(--steel);
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--line);
+}
+
+.hud-top-bar .pct {
+  color: var(--cyan);
+  font-weight: 700;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.boot-core-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 20px 0 18px;
+}
+
+.holo-emblem {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  flex-shrink: 0;
+  padding: 4px;
+  background: rgba(12, 22, 44, 0.85);
+  border: 1px solid var(--line-hi);
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  overflow: hidden;
+}
+
+:root[data-theme="light"] .holo-emblem {
+  background: rgba(232, 244, 254, 0.9);
+}
+
+.holo-emblem img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px);
+}
+
+.holo-scanline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+  box-shadow: 0 0 10px var(--cyan);
+  animation: holoScan 1.6s linear infinite;
+}
+
+@keyframes holoScan {
+  0% { top: -4px; opacity: 0; }
+  20%, 80% { opacity: 0.9; }
+  100% { top: 84px; opacity: 0; }
+}
+
+.cipher-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.cipher-kicker {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 1.6px;
+  color: var(--blue);
+  margin-bottom: 6px;
+}
+
+.cipher-title {
+  font-family: var(--mono);
+  font-size: 17.5px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  color: var(--ice);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cipher-title .noise {
+  color: var(--cyan);
+  opacity: 0.72;
+}
+
+.cipher-sub {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.9px;
+  color: var(--steel);
+  margin-top: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cipher-sub .noise {
+  color: var(--muted);
+}
+
+.stage-track {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.progress-rail {
+  position: relative;
+  height: 4px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #1d4ed8, var(--blue) 65%, var(--cyan));
+  box-shadow: 0 0 14px rgba(92, 225, 230, 0.7);
+  transition: width 0.08s linear;
+}
+
+.stage-ticks {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+}
+
+.stage-ticks span.lit {
+  color: var(--cyan);
+}
+
+/* 舰桥外框展开入场 */
+.bridge-shell {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+
+body.bridge-active .bridge-shell {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.holo-reveal {
+  opacity: 0;
+  transform: translateY(14px) scale(0.985);
+  filter: blur(4px);
+}
+
+@keyframes holoPanelIn {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.988);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+body.bridge-active .holo-reveal {
+  opacity: 1;
+  transform: none;
+  filter: none;
+  animation: holoPanelIn 0.36s cubic-bezier(0.16, 1, 0.3, 1) calc(var(--d, 0ms) * 0.42) backwards;
+}
+
+/* ── 路由切换：星港全息跃迁转场（Warp Forward / Backward + 扫掠光束） ── */
+.warp-forward-leave-active,
+.warp-backward-leave-active {
+  transition:
+    opacity 0.14s cubic-bezier(0.4, 0, 1, 1),
+    transform 0.14s cubic-bezier(0.4, 0, 1, 1),
+    filter 0.14s ease;
+  will-change: opacity, transform, filter;
+}
+
+.warp-forward-enter-active,
+.warp-backward-enter-active {
+  transition:
+    opacity 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    filter 0.26s ease;
+  will-change: opacity, transform, filter;
+}
+
+.warp-forward-leave-to {
+  opacity: 0;
+  transform: translateX(-18px) scale(0.99);
+  filter: blur(3px) brightness(1.08);
+}
+
+.warp-forward-enter-from {
+  opacity: 0;
+  transform: translateX(22px) scale(0.99);
+  filter: blur(4px);
+}
+
+.warp-backward-leave-to {
+  opacity: 0;
+  transform: translateX(18px) scale(0.99);
+  filter: blur(3px) brightness(1.08);
+}
+
+.warp-backward-enter-from {
+  opacity: 0;
+  transform: translateX(-22px) scale(0.99);
+  filter: blur(4px);
+}
+
+.warp-hud-fx {
+  position: fixed;
+  top: 0;
+  left: 244px;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.warp-beam {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 44%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--blue) 45%, var(--cyan) 78%, transparent);
+  box-shadow: 0 0 12px var(--cyan), 0 0 24px rgba(56, 189, 248, 0.45);
+  opacity: 0;
+}
+
+.warp-hud-fx.is-forward .warp-beam {
+  animation: warpBeamForward 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.warp-hud-fx.is-backward .warp-beam {
+  animation: warpBeamBackward 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.warp-sweep {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 96px;
+  background: linear-gradient(180deg, rgba(92, 225, 230, 0.09), rgba(56, 189, 248, 0.03) 55%, transparent);
+  border-top: 1px solid rgba(92, 225, 230, 0.24);
+  opacity: 0;
+  animation: warpSweepDown 0.34s cubic-bezier(0.16, 1, 0.3, 1) 0.06s forwards;
+}
+
+:root[data-theme="light"] .warp-beam {
+  box-shadow: 0 0 10px rgba(8, 145, 178, 0.55);
+}
+
+:root[data-theme="light"] .warp-sweep {
+  background: linear-gradient(180deg, rgba(8, 145, 178, 0.07), rgba(2, 132, 199, 0.025) 55%, transparent);
+  border-top-color: rgba(8, 145, 178, 0.26);
+}
+
+@keyframes warpBeamForward {
+  0% { transform: translateX(-50%); opacity: 0; }
+  20% { opacity: 1; }
+  85% { opacity: 0.9; }
+  100% { transform: translateX(250%); opacity: 0; }
+}
+
+@keyframes warpBeamBackward {
+  0% { transform: translateX(250%); opacity: 0; }
+  20% { opacity: 1; }
+  85% { opacity: 0.9; }
+  100% { transform: translateX(-50%); opacity: 0; }
+}
+
+@keyframes warpSweepDown {
+  0% { transform: translateY(-20px); opacity: 0; }
+  22% { opacity: 0.9; }
+  100% { transform: translateY(38vh); opacity: 0; }
+}
+
+@media (max-width: 767px) {
+  .warp-hud-fx {
+    left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .holo-scanline,
+  .warp-hud-fx {
+    animation: none;
+    display: none;
+  }
+  .holo-reveal,
+  .sidebar,
+  #boot-hud,
+  .reticle-frame,
+  .bridge-shell {
+    transition: none !important;
+    animation: none !important;
+    filter: none !important;
+    transform: none !important;
+  }
+  .warp-forward-leave-active,
+  .warp-backward-leave-active,
+  .warp-forward-enter-active,
+  .warp-backward-enter-active {
+    transition: opacity 0.08s linear !important;
+    filter: none !important;
+    transform: none !important;
+  }
+  .warp-forward-leave-to,
+  .warp-forward-enter-from,
+  .warp-backward-leave-to,
+  .warp-backward-enter-from {
+    transform: none !important;
+    filter: none !important;
+  }
+}
+
+@media (max-width: 560px) {
+  .reticle-frame {
+    padding: 20px 18px 18px;
+  }
+  .boot-core-row {
+    gap: 14px;
+  }
+  .holo-emblem {
+    width: 62px;
+    height: 62px;
+  }
+  .cipher-title {
+    font-size: 14px;
+    letter-spacing: 1px;
+  }
+  .stage-ticks {
+    font-size: 8.5px;
+  }
+}

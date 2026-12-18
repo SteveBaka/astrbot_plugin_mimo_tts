@@ -209,7 +209,7 @@ def log_tts_text(
 
     ``director``：pending / sticky / pending+sticky / 空，便于把听感问题对回场景包。
     """
-    logger.info(
+    logger.debug(
         "[MiMO TTS] synthesize text uid=%s mode=%s sing=%s director=%s text=%r",
         uid,
         mode,
