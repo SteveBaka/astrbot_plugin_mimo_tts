@@ -1,6 +1,6 @@
 {
   "api_settings": {
-    "description": "API 设置",
+    "description": "API 与模型",
     "type": "object",
     "items": {
       "api_key": {
@@ -18,32 +18,32 @@
       },
       "model": {
         "type": "string",
-        "description": "默认模型名称",
+        "description": "默认模型",
         "hint": "当前仅支持 mimo-v2.5-tts",
         "default": "mimo-v2.5-tts"
       },
       "clone_model": {
         "type": "string",
-        "description": "克隆模型名称",
+        "description": "克隆模型",
         "hint": "当前仅支持 mimo-v2.5-tts-voiceclone",
         "default": "mimo-v2.5-tts-voiceclone"
       },
       "design_model": {
         "type": "string",
-        "description": "设计模型名称",
+        "description": "设计模型",
         "hint": "当前仅支持 mimo-v2.5-tts-voicedesign",
         "default": "mimo-v2.5-tts-voicedesign"
       }
     }
   },
   "voice_settings": {
-    "description": "音色设置",
+    "description": "基础音色",
     "type": "object",
     "items": {
       "default_voice": {
         "type": "string",
         "description": "默认音色",
-        "hint": "default 模式兜底预置音色；自定义音色与风格档案在 Voice Studio 配置",
+        "hint": "default 模式兜底预置音色；自定义音色与风格档案请在 Voice Studio 音色页配置",
         "default": "mimo_default",
         "options": [
           "mimo_default",
@@ -59,7 +59,7 @@
       },
       "tts_output_mode": {
         "type": "string",
-        "description": "TTS 输出音色来源",
+        "description": "TTS 输出模式",
         "default": "default",
         "options": [
           "default",
@@ -71,19 +71,19 @@
     }
   },
   "tts_parameters": {
-    "description": "TTS 参数",
+    "description": "声音微调",
     "type": "object",
     "items": {
       "tts_example_inject": {
         "type": "bool",
         "description": "普通 TTS 风格示例注入",
-        "hint": "开启后按当前情感（emotion）匹配风格示例池，将画面感示例并入 user 控制通道。默认关闭：避免未经实测改变播报风格",
+        "hint": "开启后按情感匹配风格示例池并入 user 控制通道（默认关）",
         "default": false
       },
       "emotion_override": {
         "type": "string",
         "description": "默认情感覆盖",
-        "hint": "留空=自动检测，或填 happy/sad/angry/neutral/whisper 等",
+        "hint": "留空=自动检测；可填 happy/sad/angry/whisper 等",
         "default": ""
       },
       "default_speed": {
@@ -100,7 +100,7 @@
       "default_pitch": {
         "type": "int",
         "description": "默认音高",
-        "hint": "-12~+12，0 为原始音高",
+        "hint": "-12~+12 半音，0 为原始音高",
         "default": 0,
         "slider": {
           "min": -12,
@@ -111,19 +111,19 @@
       "style_hint": {
         "type": "string",
         "description": "全局风格提示",
-        "hint": "如：温柔甜美（嵌入 prompt）控制声音风格",
+        "hint": "如：温柔甜美（嵌入 prompt 控制声音风格）",
         "default": ""
       },
       "breath_enabled": {
         "type": "bool",
         "description": "呼吸声",
-        "hint": "启用自然呼吸声，增强真实感",
+        "hint": "加入自然换气声增强真实感",
         "default": false
       },
       "stress_enabled": {
         "type": "bool",
         "description": "重音模式",
-        "hint": "强调重音节奏，适合播音/朗读",
+        "hint": "强调重音节奏，适合播音朗读",
         "default": false
       },
       "laughter_enabled": {
@@ -135,19 +135,19 @@
       "pause_enabled": {
         "type": "bool",
         "description": "停顿模式",
-        "hint": "增加句间停顿，适合有感情的朗读",
+        "hint": "增加句间停顿，适合情感朗读",
         "default": false
       }
     }
   },
   "output_settings": {
-    "description": "输出设置",
+    "description": "自动出音与流式",
     "type": "object",
     "items": {
       "probability": {
         "type": "float",
         "description": "自动配音触发概率",
-        "hint": "勾选出音来源「触发概率掷骰（自动配音）」后生效：0=不触发，1=每次都触发。与「分段语音概率」相乘",
+        "hint": "勾选「触发概率掷骰」后生效：0=不触发，1=每次都触发；会与「分段语音概率」相乘",
         "default": 0.8,
         "slider": {
           "min": 0.0,
@@ -158,13 +158,13 @@
       "auto_tts": {
         "type": "bool",
         "description": "自动 TTS",
-        "hint": "拦截 LLM 回复生成语音；会话内可用 /ttsoff /ttson 临时开关",
+        "hint": "拦截 LLM 回复自动生成语音；会话内可用 /ttsoff /ttson 临时开关",
         "default": true
       },
       "adaptive_triggers": {
         "type": "list",
         "description": "出音来源（可多选）",
-        "hint": "输入源 / 出音来源多选，彼此 OR 共存。①语音输入：用户发语音→本条回复强制出音；②自然语言朗读：匹配「用语音说/朗读/念…」句式直接合成（等同 /mimo_say，不进 LLM/自动钩子）；③触发概率掷骰（自动配音）：按「自动配音触发概率」决定本条 LLM 回复是否出音",
+        "hint": "可多选，彼此 OR 共存；勾选掷骰后由「自动配音触发概率」决定是否出音",
         "options": [
           "voice_input",
           "nl_voice",
@@ -181,38 +181,38 @@
       },
       "send_text_with_tts": {
         "type": "bool",
-        "description": "TTS 输出时同步发送文字",
-        "hint": "开启时保留原文本并附加语音；关闭时尽量只发送语音；会话内可用 /text on|off 切换",
+        "description": "TTS 同步发送文字",
+        "hint": "开启时保留原文本并附加语音；关闭尽量只发语音；会话内可用 /text on|off 切换",
         "default": true
       },
       "send_text_async": {
         "type": "bool",
-        "description": "文字异步发送（先发文字后补语音）",
-        "hint": "开启时文字立即发送，语音后台合成后追加；关闭时等待语音合成完成后一起发送。AstrBot 流式输出开启时文字由平台直播，本开关不再重复发文字",
+        "description": "文字异步发送",
+        "hint": "非流式下文字先行、语音后台追加；流式输出时由平台直播文字",
         "default": false
       },
       "stream_llm_tts_compat": {
         "type": "bool",
         "description": "流式输出自动 TTS 兼容",
-        "hint": "AstrBot 开启「流式输出」时仍自动补全文一条音；文字由平台直播，插件只补音。与「文本分段」互斥：同时开启时分段仅对非流式自动回复生效",
+        "hint": "AstrBot 开启流式输出时仍自动补音（全文一条音）；与「文本分段」二选一",
         "default": true
       },
       "tts_stream_synthesis": {
         "type": "bool",
         "description": "MiMO TTS API 流式合成（实验）",
-        "hint": "仅 default 模型、非唱歌/非 clone/design 路径请求 stream=true；失败自动降级非流式。日志看 tts_api_stream=true/false",
+        "hint": "仅 default 模型非唱歌请求 stream=true；流式固定按官方 pcm16 拉取并封装为 WAV（零额外依赖），clone/design 与降级恒非流式",
         "default": false
       },
       "stream_tts_timeout": {
         "type": "int",
         "description": "流式合成超时（秒）",
-        "hint": "MiMO API 流式合成总超时；超时或解析失败自动降级非流式。最小 5",
+        "hint": "API 流式合成总超时，超时降级非流式（最小 5）",
         "default": 60
       },
       "audio_format": {
         "type": "string",
-        "description": "音频输出格式",
-        "hint": "wav（推荐）/ mp3 / ogg",
+        "description": "音频格式",
+        "hint": "非流式输出格式；推荐 wav（兼容性最好，平台所需的 silk/amr 等由 AstrBot 核心转码）。流式合成固定为 pcm16→WAV",
         "default": "wav",
         "options": [
           "wav",
@@ -240,8 +240,8 @@
     "items": {
       "enable_segmentation": {
         "type": "bool",
-        "description": "启用文本分段 TTS",
-        "hint": "长文本按规则切分，段字+段音逐段投递。仅非流式自动回复生效；AstrBot 流式输出开启时自动降级为全文一条音",
+        "description": "启用文本分段",
+        "hint": "长文本段字+段音逐段投递（仅非流式生效；与「流式兼容」二选一）",
         "default": false
       },
       "segment_pattern": {
@@ -259,13 +259,13 @@
       "segment_max_count": {
         "type": "int",
         "description": "分段数量上限",
-        "hint": "超过此数量的分段将被合并。0=不限制",
+        "hint": "超过此数量的分段将合并；0=不限制",
         "default": 10
       },
       "segment_voice_probability": {
         "type": "float",
-        "description": "分段语音输出概率",
-        "hint": "全局触发通过后生效。1.0=全部语音，0.0=全部文字",
+        "description": "分段语音概率",
+        "hint": "全局触发通过后每段独立掷骰；1.0=全语音，0.0=全文字",
         "default": 1.0,
         "slider": {
           "min": 0.0,
@@ -276,7 +276,7 @@
       "segment_text_fallback": {
         "type": "bool",
         "description": "无语音段落文字兜底",
-        "hint": "掷骰未命中或合成失败的段落以纯文本发出，避免内容丢失。关闭后未命中段落将被丢弃（纯语音流偏好）。文字与语音的先后时序请用「文字异步发送」控制",
+        "hint": "未命中或合成失败的段落以纯文本发出，避免内容丢失；关闭后未命中段落将被丢弃",
         "default": true
       }
     }
@@ -287,51 +287,51 @@
     "items": {
       "enable_voice_polish": {
         "type": "bool",
-        "description": "启用 LLM 音色润色",
-        "hint": "TTS 前调用 LLM 注入 MiMO 音频标签，提升表现力。会产生额外 LLM 调用",
+        "description": "启用 LLM 润色",
+        "hint": "TTS 前调用 LLM 注入 MiMO 音频标签，提升表现力",
         "default": false
       },
       "display_polished_text": {
         "type": "bool",
         "description": "展示文字用润色后文本",
-        "hint": "开启后展示文字与语音内容一致（用润色后文本），兜底小模型不遵守「保持原文不变」导致的文声割裂。代价：文字需等待一次润色 LLM 调用；对文字异步发送同样生效（文字稍慢但一致）",
+        "hint": "展示文字与语音内容一致，需等待一次润色 LLM 调用",
         "default": false
       },
       "polish_llm_provider": {
         "type": "string",
         "description": "润色 LLM Provider",
-        "hint": "留空则使用当前对话模型。建议选择轻量快速的模型以减少延迟",
+        "hint": "留空使用当前对话模型；建议选择轻量快速模型以减少 TTS 首字延迟",
         "default": "",
         "_special": "select_provider"
       },
       "polish_prompt": {
         "type": "text",
         "description": "润色提示词",
-        "hint": "LLM 以专业语音润色专家角色为播报文本添加音频标签（开头 () 风格标签 + 关键处 [] 音频标签，宁缺毋滥）。{text} 为原文占位符；留空用内置新模板",
+        "hint": "{text} 为原文占位符；留空使用内置模板",
         "default": "你是一个专业的语音润色专家。请在以下文本中适当添加 MiMO TTS 音频标签，让播报声情并茂。\n规则：\n1. 整体气质用开头风格标签表达，如 (活泼)、(温柔)、(俏皮)、(严肃) 等，只加 1 个，须贴合文本情绪\n2. 在语气起伏处插入 1-3 个音频标签，优先选有感染力的：[轻笑]、[笑]、[叹气]、[深呼吸]、[气声]、[撒娇]、[激动]、[震惊]，句间节奏用 [停顿]；避免整段只有功能性标签\n3. 标签与文本情感一致、宁缺毋滥：没有自然的情绪起伏时不强行添加\n4. 严格保持原文内容一字不变，只增删标签；禁止改写、缩写、扩写、替换任何词语或标点\n5. 输出必须是纯文本：禁止任何 Markdown 格式符号（**加粗**、*斜体*、# 标题、` 代码`、> 引用等），只输出纯文字\n6. 不要添加任何解释、代码围栏或思考过程，第一行即润色结果\n\n原文：{text}"
       },
       "polish_timeout": {
         "type": "int",
         "description": "润色 LLM 超时（秒）",
-        "hint": "润色超过该秒数直接放弃本次润色（降级为原文直接合成），避免推理型模型长时间思考拖慢语音。0=不限制",
+        "hint": "超过该秒数直接降级原文合成，避免慢模型卡住语音；0=不限制",
         "default": 8
       },
       "optimize_text_preview": {
         "type": "bool",
         "description": "官方智能润色（optimize_text_preview）",
-        "hint": "官方 voicedesign 参数：服务端对播报文本智能润色，省去插件侧 LLM 调用。仅「设计」输出模式生效；与上方 LLM 音色润色建议二选一，同时开启可能双重润色",
+        "hint": "voicedesign 官方服务端参数（仅设计模式生效），与上方 LLM 润色建议二选一",
         "default": false
       }
     }
   },
   "sing_settings": {
-    "description": "唱歌优化",
+    "description": "唱歌演绎",
     "type": "object",
     "items": {
       "sing_styles": {
         "type": "text",
         "description": "唱歌风格库（JSON）",
-        "hint": "‼️ JSON 数组，最外层必须有 [ ]，多组用逗号分隔，支持换行。缺 [ ] 或全角引号会自动修复，仍错则回退空库。每项：name / style（描述，标签提取基准）/ tags（演绎词，顿号分隔，走 user 通道）/ style_tags（风格标签词，顿号分隔，用于标签收集与日志，不注入 assistant 通道）/ voice / speed（0.5~2.0）/ pitch（整数半音），后五项可省略",
+        "hint": "JSON 数组，最外层必须有 [ ]；每项含 name / style / tags / style_tags / voice / speed / pitch（后五项可省）",
         "obvious_hint": true,
         "editor_mode": true,
         "editor_language": "json",
@@ -339,21 +339,21 @@
       },
       "sing_lyrics_polish": {
         "type": "bool",
-        "description": "唱歌歌词 LLM 润色",
-        "hint": "唱歌前调用 LLM 生成 60 字内画面感演唱指导并并入 user 风格通道（非音频标签）。会产生额外 LLM 调用；关闭时零影响",
+        "description": "歌词 LLM 润色",
+        "hint": "唱歌前调用 LLM 生成 60 字内画面感演唱指导并并入 user 风格通道（非音频标签）；关闭时零影响",
         "default": false
       },
       "sing_polish_llm_provider": {
         "type": "string",
-        "description": "唱歌润色 LLM Provider",
-        "hint": "留空则回退「润色 LLM Provider」，仍为空则使用当前对话模型。建议选择轻量快速的模型以减少延迟",
+        "description": "唱歌润色 Provider",
+        "hint": "留空依次回退「润色 LLM Provider」与当前对话模型；建议轻量模型",
         "default": "",
         "_special": "select_provider"
       },
       "sing_style_source": {
         "type": "string",
         "description": "风格注入源",
-        "hint": "prompt=user 自然语言描述（默认、推荐）；tag=仅收集风格标签写日志、不注入 assistant（实测唱歌不识别 (唱歌 词…)，效果同 off）；off=仅 (唱歌)",
+        "hint": "prompt=user 自然语言描述（推荐）；tag=仅收集风格词；off=仅 (唱歌)",
         "default": "prompt",
         "options": [
           "prompt",
@@ -364,43 +364,43 @@
       "sing_polish_timeout": {
         "type": "int",
         "description": "润色 LLM 超时（秒）",
-        "hint": "LLM 润色超过该秒数直接放弃本次润色（降级为不润色直接唱），避免卡住唱歌等待。0=不限制",
+        "hint": "超时直接放弃润色开唱，避免卡住等待；0=不限制",
         "default": 20
       },
       "sing_polish_cache_ttl": {
         "type": "int",
         "description": "润色结果缓存（秒）",
-        "hint": "相同歌词+相同风格在有效期内直接复用上次润色结果，重复唱歌零延迟。0=关闭缓存",
+        "hint": "同歌词+同风格有效期内复用上次润色，重复唱零延迟；0=关闭",
         "default": 600
       },
       "sing_tag_prompt": {
         "type": "text",
         "description": "风格标签筛选提示词",
-        "hint": "LLM 以风格标签筛选专家角色从 {style} 挑选 2-4 个官方风格标签词（供唱歌风格标签收集/日志）；输出经官方词表白名单过滤。{style}=风格描述、{text}=歌词占位符；留空用内置新模板",
+        "hint": "{style} 风格描述占位符、{text} 歌词占位符；输出经官方词表白名单过滤",
         "default": "你是一个语气风格标签筛选专家。请从【风格描述】中挑选 2-4 个最贴合的官方风格标签词，用于插件的唱歌风格标签收集。\n\n官方风格词表：\n整体语调：温柔/高冷/活泼/严肃/慵懒/俏皮/深沉/干练/凌厉\n音色定位：磁性/醇厚/清亮/空灵/稚嫩/苍老/甜美/沙哑/醇雅\n基础情绪：开心/悲伤/愤怒/恐惧/惊讶/兴奋/委屈/平静/冷漠\n复合情绪：怅然/欣慰/无奈/愧疚/释然/嫉妒/厌倦/忐忑/动情\n人设腔调：夹子音/御姐音/正太音/大叔音/台湾腔\n角色扮演：孙悟空/林黛玉\n\n规则：\n1. 只能输出上表中的词，空格分隔，2-4 个；无合适词只输出\"无\"\n2. 优先选整体语调与音色定位词，各不超过 2 个（最能决定听感）\n3. 词须与风格描述含义一致，不要强行凑数\n4. 不要输出任何解释、标点或思考过程，第一行即结果\n\n风格描述（基准）：{style}\n歌词：{text}"
       },
       "sing_direct_prompt": {
         "type": "text",
         "description": "演唱指导提示词（user 通道）",
-        "hint": "user 通道：LLM 以专业演唱指导角色输出 60 字内画面感演唱描述（像…一样+节奏收尾，含防收窄词禁令与禁思考约束）。{text}/{style} 占位符；留空用内置新模板",
+        "hint": "user 通道：LLM 输出 60 字内画面感演唱描述。支持 {text}/{style} 占位符",
         "default": "你是一个专业的演唱指导。请根据【歌词】与【风格】，用一句 60 字以内的演唱描述，指导如何唱出理想效果。\n要求：\n1. 用\"像……一样\"的画面比喻点明整体气质（如\"像晨露一样清透\"），再给出明快/轻柔/活泼等语调基调，结尾带节奏或音高走向（如\"语速略快，句尾上扬\"）\n2. 与已配置的音色、语速、音高协调，顺势突出其长处，绝不给出冲突的节奏或音高指令\n3. 贴合人设与语境（撒娇/叙事/俏皮等），让描述具体可感\n4. 禁止出现\"收束/收紧/压低/减弱/收小\"等收窄类词汇（会导致声音压窄）\n5. 禁止时间轴分句（\"开头/中段/结尾\"）、禁止 [] 或 () 标签、不要出现歌词原文\n6. 不要思考、不要分析过程，第一句就是最终描述\n\n当前风格：{style}\n歌词：{text}"
       },
       "nl_sing_enabled": {
         "type": "bool",
         "description": "自然语言触发唱歌",
-        "hint": "唤醒消息匹配「用X的声线唱<歌词>」/「唱<歌词>」句式时直接演唱（正则快路径，零 LLM 依赖，X 需为已有风格档案或唱歌风格组名）",
+        "hint": "匹配「用X的声线唱<歌词>」/「唱<歌词>」句式时直接演唱（正则快路径，零 LLM 依赖）",
         "default": false
       },
       "nl_sing_cooldown": {
         "type": "int",
-        "description": "自然语言唱歌冷却（秒）",
+        "description": "NL 唱歌冷却（秒）",
         "hint": "同一对话两次触发的最小间隔，防刷屏；0=不限制",
         "default": 30
       },
       "nl_sing_tool": {
         "type": "bool",
         "description": "NL 唱歌 LLM 工具兜底",
-        "hint": "正则快路径未命中的自由措辞（如「来一段小雪唱的」）由 LLM 工具解析演唱；需同时开启「自然语言触发唱歌」。工具合成在后台执行，不阻塞回复",
+        "hint": "自由措辞交由 LLM 工具解析演唱（需同时开启自然语言触发）",
         "default": false
       }
     }
@@ -411,69 +411,69 @@
     "items": {
       "creative_enabled": {
         "type": "bool",
-        "description": "创作型语音（LLM 工具 mimo_story_tts）",
-        "hint": "开启后 AstrBot 工具面板可启用 mimo_story_tts：用户说「用小花的语气读一段睡前小故事」等需要 LLM 先创作内容的请求时，先由 AstrBot LLM 生成正文写入对话历史，再发文字并合成语音。只朗读已有原文请用 /mimo_say",
+        "description": "启用创作型语音（mimo_story_tts）",
+        "hint": "开启后需在 AstrBot 工具面板启用 mimo_story_tts；创作请求由 LLM 生成正文并朗读",
         "default": false
       },
       "creative_llm_provider": {
         "type": "string",
         "description": "创作 LLM Provider",
-        "hint": "留空使用当前会话的对话模型；经 context.llm_generate 产出的正文视为 AstrBot LLM 内容，会写入对话历史",
+        "hint": "留空使用当前会话的对话模型；生成正文会写入对话历史",
         "default": "",
         "_special": "select_provider"
       },
       "creative_prompt": {
         "type": "text",
         "description": "创作提示词模板",
-        "hint": "{brief}=用户创作要求、{length}=篇幅说明；留空用内置模板。输出正文不得含 Markdown 符号或解释文字",
+        "hint": "{brief}=用户创作要求、{length}=篇幅说明；留空用内置模板",
         "default": "你是一位专业的有声内容创作者。请根据用户的要求创作一段适合朗读的文本。\n要求：\n1. 直接输出正文，不要标题、解释、代码围栏或思考过程\n2. 内容口语化、适合耳朵听；用标点控制停顿，不要 Markdown 符号\n3. 开头用一个 (风格) 标签点明整体气质（如 (温柔)）；在语气起伏处插入 0-2 个音频标签（[轻笑]、[叹气]、[气声]、[停顿] 等），宁缺毋滥；除这两类标签外不要出现其它括号\n4. 严格遵守篇幅要求，不要超出\n5. 不要单独写「语气说明」行，语气用标签和叙事本身表达\n\n篇幅：{length}\n用户要求：{brief}"
       },
       "creative_max_chars": {
         "type": "int",
         "description": "创作正文长度上限（字）",
-        "hint": "允许 50~2000；超出上限时尽量按句末截断且不切断音频标签，避免长文合成成本与延迟",
+        "hint": "允许 50~2000；超出上限时尽量按句末截断且不切断音频标签",
         "default": 220
       },
       "creative_inline_tags": {
         "type": "bool",
         "description": "创作直出语气标签",
-        "hint": "开启时创作提示词直接产出 (风格) 与 [音频标签]，跳过二次 LLM 润色，省一次往返（默认开）。关闭则恢复「先纯文本、再走润色」的旧链路",
+        "hint": "开启后创作直接输出 (风格) 与 [音频标签]，跳过二次润色省一次延迟（推荐）",
         "default": true
       },
       "creative_cooldown": {
         "type": "int",
         "description": "创作语音冷却（秒）",
-        "hint": "同一会话两次触发的最小间隔，防止群里刷屏；0=不限制",
+        "hint": "同一会话两次触发的最小间隔，防刷屏；0=不限制",
         "default": 30
       },
       "creative_timeout": {
         "type": "int",
         "description": "创作 LLM 超时（秒）",
-        "hint": "超时则放弃本次创作与语音，不阻塞对话；0=不限制",
+        "hint": "超时放弃本次创作与语音；0=不限制",
         "default": 30
       }
     }
   },
   "director_settings": {
-    "description": "导演模式",
+    "description": "导演与角色",
     "type": "object",
     "items": {
       "director_enabled": {
         "type": "bool",
         "description": "启用导演模式",
-        "hint": "开启后可用 /direct 设置场景（内置场景名、角色名、场景档案名或「角色/场景/指导」三维稿），注入 default/克隆/唱歌的 user 控制通道；design 不注入。关闭时全链路与未开启一致",
+        "hint": "总开关：/direct + 合成页控制台；注入 default/clone/sing 的 user 控制通道（design 不注入）",
         "default": false
       },
       "director_parse_llm": {
         "type": "bool",
         "description": "LLM 自由解析",
-        "hint": "内置场景、角色、场景档案与三维稿未命中时，用 LLM 把自然语言描述整理成导演场景（需先启用导演模式）。失败降级为无法识别，不中断其它功能。默认关闭",
+        "hint": "内置场景/角色/场景档案/三维稿未命中时，用 LLM 把自然语言整理成导演场景（需先启用导演模式）",
         "default": false
       },
       "director_parse_llm_provider": {
         "type": "string",
-        "description": "导演解析 LLM Provider",
-        "hint": "专用于「LLM 自由解析」的模型。留空则回退「润色 LLM Provider」，再回退当前对话模型。建议选 JSON/指令跟随更稳的模型",
+        "description": "导演解析 Provider",
+        "hint": "留空依次回退「润色 LLM Provider」与当前对话模型",
         "default": "",
         "_special": "select_provider"
       },
@@ -492,19 +492,19 @@
       "director_cache_ttl": {
         "type": "int",
         "description": "导演解析缓存（秒）",
-        "hint": "同描述+同模板命中缓存，避免重复调用 LLM；0=关闭",
+        "hint": "同描述命中缓存避免重复 LLM；0=关闭",
         "default": 300
       },
       "director_characters_enabled": {
         "type": "bool",
         "description": "启用角色库",
-        "hint": "开启后可用 /direct <角色名> 应用命名角色（绑音色）。在下方「角色库」JSON 中维护条目，保存即生效；旧角色可在 Voice Studio 音色页一键导入为风格档案",
+        "hint": "开启后可用 /direct <角色名> 或控制台角色下拉；在下方「角色库定义」JSON 中维护条目，保存即生效",
         "default": false
       },
       "character_voice_policy": {
         "type": "string",
         "description": "角色音色策略",
-        "hint": "keep=会话已是自定义音色时不覆盖；force=应用角色时总是切换到角色音色。改动会话音色前会快照，/direct off 可恢复",
+        "hint": "keep=已自定义音色不覆盖；force=应用角色时总是切换音色",
         "options": [
           "keep",
           "force"
@@ -514,7 +514,7 @@
       "character_mode_policy": {
         "type": "string",
         "description": "角色输出模式策略",
-        "hint": "keep=不改会话输出模式；bind=角色 JSON 含 tts_mode（default/clone）时一并切换。design 不绑定（设计通道不注入导演）。/direct off 恢复进入前模式",
+        "hint": "keep=不改会话输出模式；bind=角色含 tts_mode（default/clone）时切换；design 不绑定",
         "options": [
           "keep",
           "bind"
@@ -523,8 +523,8 @@
       },
       "director_characters": {
         "type": "text",
-        "description": "角色库（JSON）",
-        "hint": "‼️ JSON 数组，最外层必须有 [ ]，缺 [ ] 或全角引号会自动修复，仍错则回退空库。每项：id（小写字母/数字/_/-）/ name（展示与匹配名，唯一）/ character（身份散文）/ baseline_guidance（默认指导）/ scene（默认场景，可空）/ voice（预置或已注册音色，可空=不改会话音色）/ style_words（可省）/ tts_mode（可省：default/clone/design）/ enabled（默认 true）/ note（可省）。保存后立即联动生效；应用：/direct <角色名> 或控制台角色下拉。旧角色可在音色页一键「导入旧角色库为档案」迁移为风格档案",
+        "description": "角色库定义",
+        "hint": "JSON 数组，最外层必须有 [ ]。每项含 id / name / character / baseline_guidance / scene / voice / style_words / tts_mode / enabled / note（可省）；旧角色可在音色页导入为风格档案",
         "obvious_hint": true,
         "editor_mode": true,
         "editor_language": "json",
@@ -532,8 +532,9 @@
       },
       "scene_profiles": {
         "type": "text",
+        "invisible": true,
         "description": "场景风格档案库（JSON）",
-        "hint": "‼️ 底层存储，日常管理请到 Voice Studio 音色页「场景档案」：新建、从内置模板填入、AI 生成、批量导入导出，或在会话导演区把自定义描述存为场景档案。每项：id / name / character（角色身份）/ scene（场景）/ guidance（表演指导）/ style_words（风格词数组）/ enabled / note。风格档案可用 director_scene_id 引用场景档案作为默认导演场景（优先级：一次性 > 会话常驻 > 档案默认）",
+        "hint": "旧版兼容占位（已停止实时写入）：场景档案数据独立保存在插件数据目录 profiles/scene_profiles.json，日常管理请到 Voice Studio 音色页「场景档案」（新建、内置模板、AI 生成、批量导入导出，或在会话导演区把自定义描述存为场景档案）。升级后首次启动会把此键里的旧场景档案自动迁移到文件（先备份原值），迁移成功即把此键清空为 \"[]\"；仅在数据文件不存在时作为一次性迁移输入。每项：id / name / character / scene / guidance / style_words / enabled / note；风格档案可用 director_scene_id 引用场景档案作为默认导演场景",
         "obvious_hint": true,
         "editor_mode": true,
         "editor_language": "json",
@@ -548,26 +549,27 @@
       "persona_enabled": {
         "type": "bool",
         "description": "启用人格助手",
-        "hint": "在 Voice Studio「新建档案」弹窗中用人格 prompt 一键生成草稿与 AI 优化；运行时不读人格",
+        "hint": "在 Voice Studio 弹窗中用 AstrBot 人格 prompt 一键生成草稿与 AI 优化；运行时不读人格",
         "default": true
       },
       "persona_llm_provider": {
         "type": "string",
-        "description": "生成/优化用 LLM Provider",
+        "description": "生成 / 优化用 LLM Provider",
         "hint": "人格生成、AI 风格优化与场景 AI 生成默认模型；留空用 AstrBot 默认对话模型；音色页弹窗内可临时切换",
         "default": "",
         "_special": "select_provider"
       },
       "persona_compile_timeout": {
         "type": "int",
-        "description": "编译超时（秒）",
-        "hint": "0 = 不限制；按钮触发的一次性动作（人格编译 / AI 生成场景），建议 15 秒以内",
+        "description": "人格编译超时（秒）",
+        "hint": "0=不限制；按钮触发的一次性动作（人格编译 / AI 生成场景），建议 15 秒以内",
         "default": 15
       },
       "voice_profiles": {
         "type": "text",
+        "invisible": true,
         "description": "风格档案池（JSON）",
-        "hint": "‼️ 底层存储，日常管理请到 Voice Studio 音色页「音色与风格档案」（人格助手生成、AI 优化、试听、批量导入导出）。优先级：单次请求 > 风格档案 > 会话设置 > 全局默认。档案支持朗读风格与导演默认场景（director_scene_id / director_*），多会话引用时改档案即时同步",
+        "hint": "旧版兼容占位（已停止实时写入）：风格档案数据独立保存在插件数据目录 profiles/voice_profiles.json，由 Voice Studio「音色与风格档案」页统一管理。升级后首次启动会把此键里的旧档案自动迁移到文件（先备份原值），迁移成功即把此键清空为 \"[]\"；仅在数据文件不存在时作为一次性迁移输入。档案支持朗读风格与导演默认场景（director_scene_id / director_*），多会话引用时改档案即时同步",
         "obvious_hint": true,
         "editor_mode": true,
         "editor_language": "json",
@@ -582,7 +584,7 @@
       "temperature": {
         "type": "float",
         "description": "采样温度（temperature）",
-        "hint": "较高值(0.8)使输出更随机，较低值(0.2)使输出更确定。TTS 推荐 0.6",
+        "hint": "较低更稳，较高更随机；TTS 推荐 0.6",
         "default": 0.6,
         "slider": {
           "min": 0.0,
@@ -593,7 +595,7 @@
       "top_p": {
         "type": "float",
         "description": "核采样阈值（top_p）",
-        "hint": "控制生成多样性。值越高多样性越高。推荐 0.95",
+        "hint": "控制生成多样性，推荐 0.95",
         "default": 0.95,
         "slider": {
           "min": 0.01,
@@ -603,15 +605,15 @@
       },
       "timeout": {
         "type": "int",
-        "description": "API 请求超时（timeout）",
-        "hint": "单次 API 请求超时（秒）；各 LLM 环节另有独立超时配置",
+        "description": "API 超时（秒）",
+        "hint": "单次 HTTP 请求超时；改后建议重载插件",
         "default": 60
       },
       "max_retries": {
         "type": "int",
-        "description": "失败重试次数（max_retries）",
+        "description": "失败重试次数",
         "default": 2,
-        "hint": "请求异常时的自动重试次数"
+        "hint": "请求异常时的自动重试上限；改后建议重载插件"
       }
     }
   }

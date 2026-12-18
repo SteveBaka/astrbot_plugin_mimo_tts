@@ -11,6 +11,39 @@ from ..core.log_reader import PERSONA_PREFIX
 from ._common import _cleanup_orphan_avatar, _director_uid, _encode_avatar_data_url
 
 
+def _profile_write_error_response(plugin, kind: str):
+    from astrbot.api.web import json_response
+
+    err = plugin.config.profile_store_error(kind)
+    label = "风格" if kind == "voice" else "场景"
+    return json_response(
+        {"error": f"写入{label}档案数据文件失败{('：' + err) if err else ''}"},
+        status_code=500,
+    )
+
+
+async def api_profile_summary(plugin):
+    """风格档案分类计数摘要（供 Voice Studio 引擎配置页只读展示）。"""
+    from astrbot.api.web import json_response
+
+    profiles = plugin.config.voice_profiles
+    counts = {"default": 0, "clone": 0, "design": 0, "sing": 0}
+    for p in profiles:
+        modes = p.get("modes")
+        if not isinstance(modes, list) or not modes:
+            modes = ["default"]
+        for m in modes:
+            if m in counts:
+                counts[m] += 1
+    return json_response(
+        {
+            "total": len(profiles),
+            "counts": counts,
+            "scene_total": len(plugin.config.scene_profiles),
+        }
+    )
+
+
 async def api_list_personas(plugin):
     """列出 AstrBot 人格（供 WebUI 选择生成素材）。"""
     from astrbot.api.web import json_response
@@ -208,6 +241,8 @@ async def api_save_profile(plugin):
             except PermissionError as exc:
                 return json_response({"error": str(exc)}, status_code=403)
     if not plugin.config.upsert_voice_profile(entry):
+        if plugin.config.profile_store_error("voice"):
+            return _profile_write_error_response(plugin, "voice")
         return json_response({"error": "档案无效：缺少 id 或字段非法"}, status_code=400)
     return json_response({"status": "ok", "profiles": plugin.config.voice_profiles})
 
@@ -220,6 +255,8 @@ async def api_delete_profile(plugin):
     profile_id = str(body.get("profile_id", "") or "")
     existing = plugin.config.get_voice_profile(profile_id)
     if not plugin.config.remove_voice_profile(profile_id):
+        if plugin.config.profile_store_error("voice"):
+            return _profile_write_error_response(plugin, "voice")
         return json_response({"error": f"未找到档案: {profile_id}"}, status_code=404)
     if existing and existing.get("avatar"):
         _cleanup_orphan_avatar(plugin, str(existing.get("avatar", "")))
@@ -239,7 +276,8 @@ async def api_profile_avatar(plugin):
     if body.get("remove"):
         old_path = str((existing or {}).get("avatar", "") or body.get("avatar_path", "") or "")
         if existing is not None:
-            plugin.config.upsert_voice_profile({**existing, "avatar": ""})
+            if not plugin.config.upsert_voice_profile({**existing, "avatar": ""}):
+                return _profile_write_error_response(plugin, "voice")
         if old_path:
             _cleanup_orphan_avatar(plugin, old_path)
         return json_response({"status": "ok", "removed": True})
@@ -268,7 +306,10 @@ async def api_profile_avatar(plugin):
 
     old_path = str((existing or {}).get("avatar", "") or "")
     if existing is not None:
-        plugin.config.upsert_voice_profile({**existing, "avatar": str(save_path)})
+        if not plugin.config.upsert_voice_profile(
+            {**existing, "avatar": str(save_path)}
+        ):
+            return _profile_write_error_response(plugin, "voice")
         if old_path and old_path != str(save_path):
             _cleanup_orphan_avatar(plugin, old_path)
 
@@ -333,7 +374,10 @@ async def api_profile_clone_audio(plugin):
         return json_response({"error": "请上传音频文件或选择已有音频"}, status_code=400)
 
     if existing is not None:
-        plugin.config.upsert_voice_profile({**existing, "clone_audio_path": final_path})
+        if not plugin.config.upsert_voice_profile(
+            {**existing, "clone_audio_path": final_path}
+        ):
+            return _profile_write_error_response(plugin, "voice")
     return json_response(
         {
             "status": "ok",
@@ -359,7 +403,10 @@ async def api_profile_migrate(plugin):
     from ..core.profile_migration import migrate_legacy_to_profiles
 
     result = migrate_legacy_to_profiles(plugin)
-    return json_response({**result, "profiles": plugin.config.voice_profiles})
+    status_code = 500 if result.get("status") == "error" else 200
+    return json_response(
+        {**result, "profiles": plugin.config.voice_profiles}, status_code=status_code
+    )
 
 
 async def api_migrate_characters_to_profiles(plugin):
@@ -396,6 +443,8 @@ async def api_save_scene_profile(plugin):
     if not isinstance(entry, dict) or not entry:
         return json_response({"error": "缺少 scene_profile 对象"}, status_code=400)
     if not plugin.config.upsert_scene_profile(entry):
+        if plugin.config.profile_store_error("scene"):
+            return _profile_write_error_response(plugin, "scene")
         return json_response(
             {"error": "场景档案无效：需要名称，且角色/场景/指导/风格词至少填一项"}
         , status_code=400)
@@ -411,6 +460,8 @@ async def api_delete_scene_profile(plugin):
     body = await request.json() or {}
     sid = str(body.get("scene_profile_id", "") or "").strip()
     if not plugin.config.remove_scene_profile(sid):
+        if plugin.config.profile_store_error("scene"):
+            return _profile_write_error_response(plugin, "scene")
         return json_response({"error": f"未找到场景档案: {sid}"}, status_code=404)
     return json_response(
         {"status": "ok", "scene_profiles": plugin.config.scene_profiles}
@@ -447,6 +498,8 @@ async def api_scene_profile_from_text(plugin):
         "note": "由会话自定义描述保存",
     }
     if not plugin.config.upsert_scene_profile(entry):
+        if plugin.config.profile_store_error("scene"):
+            return _profile_write_error_response(plugin, "scene")
         return json_response({"error": "场景内容为空，未保存"}, status_code=400)
     saved = next(
         (

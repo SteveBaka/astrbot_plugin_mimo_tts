@@ -153,7 +153,7 @@ export const CONFIG_TABS = [
         ic: 'settings',
         fields: [
           { key: 'api_key', label: 'MiMO API Key', type: 'password', hint: '从 MiMO 开放平台获取', fullWidth: true },
-          { key: 'api_base_url', label: 'API Base URL', type: 'text', hint: '默认 https://api.xiaomimimo.com/v1', fullWidth: true },
+          { key: 'api_base_url', label: 'API Base URL', type: 'text', hint: '默认 https://api.xiaomimimo.com/v1（需包含 /v1；支持中转端点）', fullWidth: true },
           { key: 'model', label: '默认模型', type: 'text', hint: '当前仅支持 mimo-v2.5-tts' },
           { key: 'clone_model', label: '克隆模型', type: 'text', hint: '当前仅支持 mimo-v2.5-tts-voiceclone' },
           { key: 'design_model', label: '设计模型', type: 'text', hint: '当前仅支持 mimo-v2.5-tts-voicedesign' }
@@ -171,14 +171,14 @@ export const CONFIG_TABS = [
             label: '默认音色',
             type: 'select',
             options: ['mimo_default', '冰糖', '茉莉', '苏打', '白桦', 'Mia', 'Chloe', 'Milo', 'Dean'],
-            hint: 'default 模式下的兜底预置音色'
+            hint: 'default 模式兜底预置音色；自定义音色与风格档案请在 Voice Studio 音色页配置'
           },
           {
             key: 'tts_output_mode',
             label: 'TTS 输出模式',
             type: 'select',
             options: ['default', 'design', 'clone'],
-            hint: 'default=预置 / design=文字设计 / clone=音频复刻'
+            hint: 'default=预置 / design=文字设计 / clone=音频复刻；全局兜底，会话可用 /ttsswitch 切换；自定义音色与风格档案在 Voice Studio 音色页配置'
           },
           {
             key: 'temperature',
@@ -215,7 +215,7 @@ export const CONFIG_TABS = [
         title: '自动出音与流式',
         ic: 'adjustments',
         fields: [
-          { key: 'auto_tts', label: '自动 TTS', type: 'bool', hint: '拦截 LLM 回复自动生成语音' },
+          { key: 'auto_tts', label: '自动 TTS', type: 'bool', hint: '拦截 LLM 回复自动生成语音；会话内可用 /ttsoff /ttson 临时开关' },
           {
             key: 'audio_format',
             label: '音频格式',
@@ -243,7 +243,7 @@ export const CONFIG_TABS = [
             max: 1,
             step: 0.1,
             fullWidth: true,
-            hint: '勾选「触发概率掷骰」后生效；会与「分段语音概率」相乘'
+            hint: '勾选「触发概率掷骰」后生效：0=不触发，1=每次都触发；会与「分段语音概率」相乘'
           },
           {
             key: 'stream_llm_tts_compat',
@@ -259,7 +259,7 @@ export const CONFIG_TABS = [
             hint: '仅 default 模型非唱歌请求 stream=true；clone/design 恒非流式，失败自动降级'
           },
           { key: 'stream_tts_timeout', label: '流式合成超时（秒）', type: 'number', hint: 'API 流式合成总超时，超时降级非流式（最小 5）' },
-          { key: 'send_text_with_tts', label: 'TTS 同步发送文字', type: 'bool', hint: '开启时保留原文本并附加语音；关闭尽量只发语音' },
+          { key: 'send_text_with_tts', label: 'TTS 同步发送文字', type: 'bool', hint: '开启时保留原文本并附加语音；关闭尽量只发语音；会话内可用 /text on|off 切换' },
           {
             key: 'send_text_async',
             label: '文字异步发送',
@@ -307,7 +307,7 @@ export const CONFIG_TABS = [
             key: 'segment_text_fallback',
             label: '无语音段落文字兜底',
             type: 'bool',
-            hint: '未命中或合成失败的段落以纯文本发出，避免内容丢失'
+            hint: '未命中或合成失败的段落以纯文本发出，避免内容丢失；关闭后未命中段落将被丢弃'
           },
           {
             key: 'segment_voice_probability',
@@ -341,7 +341,7 @@ export const CONFIG_TABS = [
             label: '润色 LLM Provider',
             type: 'provider',
             emptyLabel: '跟随当前对话模型',
-            hint: '建议选择轻量快速的模型以减少 TTS 首字延迟'
+            hint: '留空使用当前对话模型；建议选择轻量快速模型以减少 TTS 首字延迟'
           },
           {
             key: 'polish_timeout',
@@ -387,13 +387,13 @@ export const CONFIG_TABS = [
             label: '生成 / 优化用 LLM Provider',
             type: 'provider',
             emptyLabel: '跟随 AstrBot 默认对话模型',
-            hint: '人格生成与 AI 风格润色的默认模型；仍可在音色页弹窗内临时切换'
+            hint: '人格生成、AI 风格优化与场景 AI 生成默认模型；留空用 AstrBot 默认对话模型；音色页弹窗内可临时切换'
           },
           {
             key: 'persona_compile_timeout',
             label: '人格编译超时（秒）',
             type: 'number',
-            hint: '0=不限制；按钮触发的一次性编译，建议 15 秒以内'
+            hint: '0=不限制；按钮触发的一次性动作（人格编译 / AI 生成场景），建议 15 秒以内'
           }
         ]
       }
@@ -410,10 +410,10 @@ export const CONFIG_TABS = [
         title: '触发与润色策略',
         ic: 'microphone',
         fields: [
-          { key: 'nl_sing_enabled', label: '自然语言触发唱歌', type: 'bool', hint: '匹配「用X的声线唱<歌词>」/「唱<歌词>」句式时直接演唱' },
+          { key: 'nl_sing_enabled', label: '自然语言触发唱歌', type: 'bool', hint: '匹配「用X的声线唱<歌词>」/「唱<歌词>」句式时直接演唱（正则快路径，零 LLM 依赖）' },
           { key: 'nl_sing_tool', label: 'NL 唱歌 LLM 工具兜底', type: 'bool', hint: '自由措辞交由 LLM 工具解析演唱（需同时开启自然语言触发）' },
           { key: 'nl_sing_cooldown', label: 'NL 唱歌冷却（秒）', type: 'number', hint: '同一对话两次触发的最小间隔，防刷屏；0=不限制' },
-          { key: 'sing_lyrics_polish', label: '歌词 LLM 润色', type: 'bool', hint: '唱歌前调用 LLM 注入演唱标签（如 [气声]）；关闭时零影响' },
+          { key: 'sing_lyrics_polish', label: '歌词 LLM 润色', type: 'bool', hint: '唱歌前调用 LLM 生成 60 字内画面感演唱指导并并入 user 风格通道（非音频标签）；关闭时零影响' },
           {
             key: 'sing_polish_llm_provider',
             label: '唱歌润色 Provider',
@@ -460,7 +460,7 @@ export const CONFIG_TABS = [
             type: 'json',
             fullWidth: true,
             rows: 11,
-            hint: '最外层必须有 [ ]，每项含 name/style/tags/style_tags/voice/speed/pitch（后五项可省）'
+            hint: 'JSON 数组，最外层必须有 [ ]；每项含 name / style / tags / style_tags / voice / speed / pitch（后五项可省）'
           }
         ]
       }
@@ -496,7 +496,7 @@ export const CONFIG_TABS = [
             emptyLabel: '跟随当前会话对话模型',
             hint: '留空使用当前会话的对话模型；生成正文会写入对话历史'
           },
-          { key: 'creative_max_chars', label: '创作正文长度上限（字）', type: 'number', hint: '允许 50~2000，超出按语义截断（不切断标签）' },
+          { key: 'creative_max_chars', label: '创作正文长度上限（字）', type: 'number', hint: '允许 50~2000；超出上限时尽量按句末截断且不切断音频标签' },
           { key: 'creative_cooldown', label: '创作语音冷却（秒）', type: 'number', hint: '同一会话两次触发的最小间隔，防刷屏；0=不限制' },
           { key: 'creative_timeout', label: '创作 LLM 超时（秒）', type: 'number', hint: '超时放弃本次创作与语音；0=不限制' },
           {
@@ -522,13 +522,13 @@ export const CONFIG_TABS = [
         title: '导演模式与自由解析',
         ic: 'sparkles',
         fields: [
-          { key: 'director_enabled', label: '启用导演模式', type: 'bool', hint: '总开关：/direct + 合成页控制台；注入 default/clone/sing 的 user 控制通道' },
-          { key: 'director_characters_enabled', label: '启用角色库', type: 'bool', hint: '开启后可用 /direct <角色名> 或控制台角色下拉' },
+          { key: 'director_enabled', label: '启用导演模式', type: 'bool', hint: '总开关：/direct + 合成页控制台；注入 default/clone/sing 的 user 控制通道（design 不注入）' },
+          { key: 'director_characters_enabled', label: '启用角色库', type: 'bool', hint: '开启后可用 /direct <角色名> 或控制台角色下拉；在下方「角色库定义」JSON 中维护条目，保存即生效' },
           {
             key: 'director_parse_llm',
             label: 'LLM 自由解析',
             type: 'bool',
-            hint: '内置场景/角色/三维稿未命中时，用 LLM 把自然语言整理成导演场景'
+            hint: '内置场景/角色/场景档案/三维稿未命中时，用 LLM 把自然语言整理成导演场景（需先启用导演模式）'
           },
           {
             key: 'character_voice_policy',
@@ -542,7 +542,7 @@ export const CONFIG_TABS = [
             label: '角色输出模式策略',
             type: 'select',
             options: ['keep', 'bind'],
-            hint: 'bind=角色含 tts_mode（default/clone）时切换；design 不绑定'
+            hint: 'keep=不改会话输出模式；bind=角色含 tts_mode（default/clone）时切换；design 不绑定'
           },
           {
             key: 'director_parse_llm_provider',
@@ -574,7 +574,7 @@ export const CONFIG_TABS = [
             type: 'json',
             fullWidth: true,
             rows: 13,
-            hint: 'JSON 数组，最外层必须有 [ ]。每项含 id/name/character/baseline_guidance/scene/voice/style_words/enabled'
+            hint: 'JSON 数组，最外层必须有 [ ]。每项含 id / name / character / baseline_guidance / scene / voice / style_words / tts_mode / enabled / note（可省）；旧角色可在音色页导入为风格档案'
           }
         ]
       }

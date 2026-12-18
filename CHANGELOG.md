@@ -1,66 +1,39 @@
 # CHANGELOG
 
-## 2026-12-17
+## 2026-12-18 v3.0.0
+
+> **Voice Studio V3 · 风格/场景档案与导演融合 · 原生日志观测 · 后端模块化与 AstrBot 4.30.5 基线**。
+
+> **本版本进行了极大程度的重构，请及时打开 `MiMO TTS Voice Studio ` 进行音色设置的迁移和修改，如有问题请优先回退并带上日志发起 `Issue` ，谢谢**。
+
+### 新增
+
+- **Voice Studio V3「星港」前端**：Vue 模块化重构为 7 个页面（星港总览、合成工作台、音色与风格档案、引擎配置、会话绑定、运行日志、关于系统）；本地 Vue / Vue Router 资源零 CDN；新增启动遥测界面、页面跃迁动画、主题跟随 AstrBot、响应式布局与「预置灵感」快捷标签。
+- **风格档案与人格助手增强**：风格档案支持多模式声明（默认 / 克隆 / 设计 / 唱歌）、头像、克隆参考音频、试听与 AI 优化；人格助手可从 AstrBot 人格编译风格与默认导演场景字段；多会话引用同一档案，改动实时同步。
+- **场景风格档案库**：配置新增 `director_settings.scene_profiles`；音色页可新建/编辑/删除场景档案、从内置模板填入、AI 生成草稿、已填字段覆盖确认与批量导入导出；新增内置场景「深夜电话聊天」。
+- **导演模式融合**：风格档案支持 `director_scene_id` 与内联导演字段作为默认导演场景兜底（优先级：单次覆盖 > 会话一次性 > 会话常驻 > 档案默认）；`/direct` 支持场景档案名并展示默认场景兜底；`/ttsconfig` 新增导演模式状态行；旧角色库可一键幂等导入为风格档案。
+- **运行日志与观测**：新增 AstrBot 4.30+ 原生日志双源只读读取（内存 LogBroker + 落盘日志文件），移除自建 PluginLogger；每次合成输出结构化 `[SYNTH]` 卡片（来源、模式、档案、音色、格式、耗时、大小、流式状态与话术摘要），润色异常/超时单独输出 WARN；日志页支持分类 Tab、时间窗口统计与首页状态联动，文本按长度截断显示。
+- **引擎配置与合成工作台**：配置按 6 个分组 Tab 管理（连接与基础、出音与分段、润色与人格、唱歌演绎、创作型语音、导演与角色），支持当前页独立保存、未保存悬浮控件与放弃/恢复；合成工作台支持本次合成的风格档案/导演场景选择与试听，展示项与 `/ttsconfig` 对齐。
+- **档案数据文件化存储**：风格档案与场景档案从插件配置 JSON 迁出，独立保存在插件数据目录 `profiles/voice_profiles.json` / `profiles/scene_profiles.json`（版本信封、原子替换写入、损坏文件隔离备份）；升级首次启动自动迁移旧配置，迁移前写 `profiles/legacy_config_backup_*.json` 备份，成功后旧配置键清空为 `"[]"`，以文件为唯一权威；Voice Studio 引擎配置页改为通过 `GET profiles/summary` 展示计数，不再读写原始 JSON；档案接口写盘失败明确返回 500 而非误报成功。
 
 ### 重构
 
-- **后端模块化拆分**：`main.py` 由 620 行降至 401 行，保留 `Star` 主类、生命周期、钩子、LLM 工具与命令路由；共享状态访问与统一合成入口拆至 `core/plugin_bridge.py`。
-- `webapi.py` 拆分为 `webapi/` 包：配置/健康、合成、音色资产、会话、日志、人格与档案、导演 API 各自独立，入口只负责导出与路由注册。
-- `core/config.py` 拆为 `config_presets.py`（纯预设/归一化）、`config_accessors.py`（只读属性）、`config_pools.py`（池 CRUD）与主配置类；`tts/synthesis.py` 拆出 `synthesis_common.py` 与 `voice_routing.py`；`tts/mimo_provider.py` 拆出 `mimo_streaming.py`；`core/log_reader.py` 拆出 `log_format.py`；`core/director_characters.py` 拆出 `director_binding.py`。原有模块继续导出兼容符号，外部调用路径不变。
-- **4.30.5 公共 API 基线**：WebUI 后端统一改用 `astrbot.api.web` 的 `json_response` / `request`，请求体改用 `await request.json()`、查询参数改用 `request.query`；`main.py` 补 `sys.path` 安全守卫（FIX-26）。元数据版本范围保持 `>=4.30,<5`（未使用 4.30.5 独占 API）。
-
----
-
-## 2026-12-17
-
-### 新增
-
-- **`/ttsconfig` 导演模式状态**：新增一行「导演模式」，按状态显示 `未启用` / `已启用` / `已启用 · 场景档案「名称」`（解析会话一次性/常驻场景及风格档案默认场景）。
-
-### 配置
-
-- **`_conf_schema.json` 校对清理**：移除已失效的 `character_require_voice`（角色库现允许空 voice=不改会话音色）；修正唱歌润色/风格注入源、场景档案、风格档案优先级、导演模式识别范围、场景 AI 生成模型与超时等提示；补齐 `max_retries`、`creative_max_chars` 等说明；`director_parse_prompt` 改为多行文本。
-
----
-
-## 2026-12-17
-
-### 新增
-
-- **内置场景模板「深夜电话聊天」**：表单填入模板时同步填入风格词（温柔、磁性、气声、困倦），`/direct 深夜电话聊天` / `睡前电话` 可直接命中内置场景包。
-
----
-
-## 2026-12-17
-
-### 新增
-
-- **场景档案 AI 生成**：音色页「场景档案」编辑弹窗新增 AI 生成面板（自然语言描述 + 可选模型），后端 `POST scene-profiles/generate` 生成 `name/character/scene/guidance/style_words` 草稿并填入表单（不落库，改完点保存才写入）。
-- **空白优先 + 覆盖确认**：AI 生成、模板填入、人格助手编译/从描述填入风格档案时，空白字段直接填入；已填字段保留原值并在该输入框下方显示「覆盖 / 保留原值」提示，同时支持「全部覆盖 / 全部保留」。
-- **场景表单示例提示**：场景名称、角色身份、场景、表演指导、风格词、备注均补充示例占位与填写提示。
-- **导演控制台补齐**：合成工作台导演控制台新增「场景档案（自定义库）」下拉并展示风格档案默认场景兜底。
+- **后端模块化**：`main.py` 620 → 401 行，共享状态访问与统一合成入口迁至 `core/plugin_bridge.py`；`webapi.py` 拆分为 `webapi/` 包（配置、合成、音色、会话、日志、档案、导演 API）；`core/config.py` 拆为 `config_presets.py` / `config_accessors.py` / `config_pools.py`；`tts/synthesis.py` 拆出 `synthesis_common.py` 与 `voice_routing.py`；`tts/mimo_provider.py` 拆出 `mimo_streaming.py`；`core/log_reader.py` 拆出 `log_format.py`；`core/director_characters.py` 拆出 `director_binding.py`。原有模块保留兼容导出。
+- **AstrBot 4.30.5 公共 API 基线**：WebAPI 统一改用 `astrbot.api.web` 的 `json_response` / `request`，请求体使用 `await request.json()`、查询参数使用 `request.query`；`main.py` 补充通用子包 `sys.path` 安全守卫；`metadata.yaml` 保持 `astrbot_version: ">=4.30,<5"`。
+- **配置面收敛**：移除已失效配置项（旧 `presets` / `preset_*`、`enable_plugin_log`、`character_require_voice`、全局克隆/设计风格池与示例字段等）并校对配置提示；`_conf_schema.json` 与 `/ttsconfig`、Studio 配置页保持一致。
 
 ### 修复
 
-- **弹窗内报错被遮挡**：toast 改为 `teleport to="body"` 且 `z-index: 1000`（原先在 `.bridge-shell` 的 z-index:2 层叠上下文中，被 `teleport to="body"` 的弹窗遮罩压在模糊背景后），修复场景保存报错等所有弹窗内提示不可见的问题。
+- 修复默认模式开启 API 流式合成时音频断续的问题：流式请求现按官方规范改用 `pcm16`（24kHz / 单声道 / 16-bit）拉取，连续分片按字节顺序直接拼接并封装为标准 WAV（纯标准库 `wave`，不新增 ffmpeg/lame/pydub 依赖；平台所需的 silk/amr/opus 转码由 AstrBot 核心按需完成）；流式失败降级非流式前恢复用户配置的 `audio_format`。非流式仍按配置的 `mp3/wav/ogg` 输出，流式路径实际输出 WAV 并在日志与 `[SYNTH]` 卡片记录 `requested=mp3 actual=wav`。
+- 修复默认模式开启 API 流式合成且输出 mp3 时音频只播一小段的问题：MP3 每个 SSE 分片都以帧同步头开头，旧逻辑把每片误判为独立完整容器并只取最大一片（实测 28 片共 91 KB 仅保留 3.6 KB）；现按顺序完整拼接全部流式分片，Ogg 页同样全拼，多段完整 WAV 仍拆 PCM 重封装；同时移除会提前发送半片并丢弃完整音频的首片发送逻辑，统一发送完整拼接音频。
+- 修复 `webapi/` 拆分后 `/health` 从子包目录读取 `metadata.yaml` 导致 WebUI 显示插件版本 `unknown` 的问题；前端标题版本兜底改为 `unknown`。
+- 修复弹窗内 toast 报错被遮罩压到模糊背景后的问题（改为 `teleport to="body"` 并提高层级）。
+- 修复 AI 生成 / 模板填入覆盖已填字段的问题：空白字段直接填入，已填字段保留原值并在输入框下提示是否覆盖。
 
-### 指令与文档
+### 兼容与迁移
 
-- 同步 `/direct`、`/ttshelp`、`/char` 帮助文案与 `cmd_direct` 描述：支持「场景档案名」、查看档案默认场景兜底、引导至 Voice Studio 场景档案管理；README 导演模式章节同步更新。
-
----
-
-## 2026-12-16
-
-> **风格档案融合导演场景 + 场景风格档案库基础**。
-
-### 新增
-
-- **风格档案默认导演场景**：档案新增可选字段 `director_scene_id`（引用场景档案）与内联 `director_character` / `director_scene` / `director_guidance` / `director_style_words`；导演注入优先级 `单次覆盖 > 会话一次性 > 会话常驻 > 档案默认场景`，design 模式仍不注入导演。
-- **场景风格档案库**：配置新增 `director_settings.scene_profiles`（底层 JSON，默认 `[]`）；Voice Studio 音色页新增「场景档案」分区，可新建/编辑/删除场景、从内置场景模板复制；会话导演区可直接选用场景档案，并可将自定义描述「存为场景档案」。
-- **旧角色库迁移**：`POST profiles/migrate-characters` 幂等把 `director_characters` 条目迁移为风格档案（`char_<id>`，保留原角色库兼容）；音色页显示「导入旧角色库」入口。
-- **人格助手**：编译草稿同时产出导演场景字段（角色/场景/指导/风格词），填充表单后可编辑再保存；运行时仍不读人格。
-- **API**：新增 `scene-profiles`、`scene-profiles/save`、`scene-profiles/delete`、`scene-profiles/from-text`、`profiles/migrate-characters`；`director/scenes` 返回 `scene_profiles`；`director/state` 返回 `profile` 兜底层信息。
+- 运行要求 AstrBot `>=4.30,<5`、Python 3.12+。
+- 旧自定义克隆/设计音色可在音色页一键迁移为风格档案；旧导演角色库可一键幂等导入为风格档案；`voice_profiles` / `scene_profiles` 仅保留旧版兼容占位，首次迁移成功后清空为 `"[]"`，档案数据以 `profiles/` 下独立 JSON 文件为准。
 
 ---
 

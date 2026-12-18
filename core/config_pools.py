@@ -4,45 +4,40 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from .config_presets import find_clone_pool_entry, find_design_pool_entry
-from .scene_profile import normalize_scene_profile
-from .voice_profile import normalize_voice_profile
 
 class ConfigPoolsMixin:
     def upsert_scene_profile(self, entry: dict) -> bool:
         """新增或更新场景档案；id 为空时自动生成 ``scene_<序号>``。"""
-        entry = dict(entry or {})
-        if not str(entry.get("id", "") or "").strip():
-            used = {p.get("id") for p in self.scene_profiles}
-            n = 1
-            while f"scene_{n}" in used:
-                n += 1
-            entry["id"] = f"scene_{n}"
-        profile = normalize_scene_profile(entry)
-        if profile is None:
+        stores = getattr(self, "_profile_stores", None)
+        if stores is None:
             return False
-        pool = self.scene_profiles
-        for i, existing in enumerate(pool):
-            if existing.get("id") == profile["id"]:
-                pool[i] = profile
-                break
-        else:
-            pool.append(profile)
-        self.set("scene_profiles", json.dumps(pool, ensure_ascii=False, indent=2))
-        return True
+        ok = stores.scene.upsert(dict(entry or {}))
+        if ok:
+            self._sync_profile_mirror()
+        return ok
 
     def remove_scene_profile(self, scene_id: str) -> bool:
         """删除场景档案；引用它的风格档案与内联快照在合成时自动回退。"""
-        scene_id = str(scene_id or "").strip()
-        if not scene_id:
+        stores = getattr(self, "_profile_stores", None)
+        if stores is None:
             return False
-        pool = self.scene_profiles
-        kept = [p for p in pool if p.get("id") != scene_id]
-        if len(kept) == len(pool):
+        ok = stores.scene.remove(str(scene_id or "").strip())
+        if ok:
+            self._sync_profile_mirror()
+        return ok
+
+    def replace_scene_profiles(self, raw: Any) -> bool:
+        """整池替换场景档案；非空输入无法解析时拒绝覆盖。"""
+        stores = getattr(self, "_profile_stores", None)
+        if stores is None:
             return False
-        self.set("scene_profiles", json.dumps(kept, ensure_ascii=False, indent=2))
-        return True
+        ok = stores.scene.replace_all(raw)
+        if ok:
+            self._sync_profile_mirror()
+        return ok
 
     def upsert_clone_pool_entry(
         self, voice_id: str, style: str = "", audio_tags: str = ""
@@ -143,34 +138,30 @@ class ConfigPoolsMixin:
 
         id 为空时自动生成 ``profile_<序号>``；id 已存在则整条替换。
         """
-        entry = dict(entry or {})
-        if not str(entry.get("id", "") or "").strip():
-            used = {p.get("id") for p in self.voice_profiles}
-            n = 1
-            while f"profile_{n}" in used:
-                n += 1
-            entry["id"] = f"profile_{n}"
-        profile = normalize_voice_profile(entry)
-        if profile is None:
+        stores = getattr(self, "_profile_stores", None)
+        if stores is None:
             return False
-        pool = self.voice_profiles
-        for i, existing in enumerate(pool):
-            if existing.get("id") == profile["id"]:
-                pool[i] = profile
-                break
-        else:
-            pool.append(profile)
-        self.set("voice_profiles", json.dumps(pool, ensure_ascii=False, indent=2))
-        return True
+        ok = stores.voice.upsert(dict(entry or {}))
+        if ok:
+            self._sync_profile_mirror()
+        return ok
 
     def remove_voice_profile(self, profile_id: str) -> bool:
         """删除档案；返回是否有条目被删除。引用它的会话会自动回退全局。"""
-        profile_id = str(profile_id or "").strip()
-        if not profile_id:
+        stores = getattr(self, "_profile_stores", None)
+        if stores is None:
             return False
-        pool = self.voice_profiles
-        kept = [p for p in pool if p.get("id") != profile_id]
-        if len(kept) == len(pool):
+        ok = stores.voice.remove(str(profile_id or "").strip())
+        if ok:
+            self._sync_profile_mirror()
+        return ok
+
+    def replace_voice_profiles(self, raw: Any) -> bool:
+        """整池替换风格档案；非空输入无法解析时拒绝覆盖。"""
+        stores = getattr(self, "_profile_stores", None)
+        if stores is None:
             return False
-        self.set("voice_profiles", json.dumps(kept, ensure_ascii=False, indent=2))
-        return True
+        ok = stores.voice.replace_all(raw)
+        if ok:
+            self._sync_profile_mirror()
+        return ok

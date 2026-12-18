@@ -1,0 +1,234 @@
+name: Release Plugin
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - metadata.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG=$(python3 - <<'PY'
+          import pathlib
+          import re
+
+          text = pathlib.Path("metadata.yaml").read_text(encoding="utf-8")
+          match = re.search(r"(?m)^version:\s*['\"]?([^\s'\"]+)['\"]?\s*$", text)
+          if not match:
+              raise SystemExit("metadata.yaml 中未找到 version 字段")
+          raw = match.group(1).strip()
+          version = raw[1:] if raw.lower().startswith("v") else raw
+          print(f"v{version}")
+          PY
+          )
+          VERSION="${TAG#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG 已存在，跳过发布。"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "检测到新版本 ${TAG}，准备发布。"
+          fi
+
+      - name: Extract changelog section
+        if: steps.version.outputs.publish == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > "$RUNNER_TEMP/changelog_section.md"
+          import os
+          import pathlib
+          import re
+
+          version = os.environ["VERSION"].strip()
+          path = pathlib.Path("CHANGELOG.md")
+          if not path.exists():
+              print("未找到 CHANGELOG.md。")
+              raise SystemExit(0)
+
+          lines = path.read_text(encoding="utf-8").splitlines()
+          token = re.compile(r"(?:^|\s)v?" + re.escape(version) + r"(?:\s|$)")
+          start = None
+          for i, line in enumerate(lines):
+              if line.startswith("## ") and token.search(line):
+                  start = i
+                  break
+          if start is None:
+              print(f"未在 CHANGELOG.md 中找到版本 {version} 的更新日志。")
+              raise SystemExit(0)
+
+          end = len(lines)
+          for j in range(start + 1, len(lines)):
+              if lines[j].startswith("## "):
+                  end = j
+                  break
+          section = lines[start:end]
+          while section and (not section[-1].strip() or section[-1].strip() == "---"):
+              section.pop()
+          print("\n".join(section))
+          PY
+          if [ ! -s "$RUNNER_TEMP/changelog_section.md" ]; then
+            echo "CHANGELOG.md 中对应版本段落为空。"
+            exit 1
+          fi
+
+      - name: Generate release notes
+        if: steps.version.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          INPUTS=(-f "tag_name=$TAG" -f "target_commitish=$GITHUB_SHA")
+          PREV_TAG=$(git tag --sort=-creatordate | awk -v t="$TAG" '$0 != t' | head -n 1)
+          if [ -n "$PREV_TAG" ]; then
+            INPUTS+=(-f "previous_tag_name=$PREV_TAG")
+          fi
+
+          if gh api --method POST "repos/$GH_REPO/releases/generate-notes" "${INPUTS[@]}" > "$RUNNER_TEMP/generated_notes.json"; then
+            python3 - "$RUNNER_TEMP/generated_notes.json" "$RUNNER_TEMP/pr_notes.md" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          body = (data.get("body") or "").strip()
+          if not body:
+              body = "本次发布没有可汇总的合并 PR 记录。"
+          pathlib.Path(sys.argv[2]).write_text(body + "\n", encoding="utf-8")
+          PY
+          else
+            echo "自动生成 PR 汇总失败，回退为提交记录。"
+            {
+              echo "### 提交记录"
+              echo
+              if [ -n "$PREV_TAG" ]; then
+                git log --pretty='- %s (%h)' "$PREV_TAG..$GITHUB_SHA"
+              else
+                git log --pretty='- %s (%h)' -n 50 "$GITHUB_SHA"
+              fi
+            } > "$RUNNER_TEMP/pr_notes.md"
+          fi
+
+          {
+            echo "## 更新日志"
+            echo
+            cat "$RUNNER_TEMP/changelog_section.md"
+            echo
+            echo "---"
+            echo
+            cat "$RUNNER_TEMP/pr_notes.md"
+          } > "$RUNNER_TEMP/release_notes.md"
+
+      - name: Build plugin archive
+        id: package
+        if: steps.version.outputs.publish == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - "$VERSION" "$RUNNER_TEMP/release_asset_path" <<'PY'
+          import os
+          import pathlib
+          import subprocess
+          import sys
+          import zipfile
+
+          version = sys.argv[1]
+          out_path_file = pathlib.Path(sys.argv[2])
+          root = "astrbot_plugin_mimo_tts"
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"{root}-{version}.zip"
+
+          files = subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0")
+          present = set(files)
+          missing = sorted({"main.py", "metadata.yaml", "requirements.txt"} - present)
+          if missing:
+              raise SystemExit(f"缺少必要文件: {', '.join(missing)}")
+
+          excluded_prefixes = (".github/", "tests/", "docs/")
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for file_path in sorted(files):
+                  if not file_path or file_path.startswith(excluded_prefixes):
+                      continue
+                  source = pathlib.Path(file_path)
+                  if not source.is_file():
+                      continue
+                  zf.write(source, f"{root}/{file_path}")
+
+          with zipfile.ZipFile(out) as zf:
+              bad_file = zf.testzip()
+              if bad_file:
+                  raise SystemExit(f"zip 校验失败: {bad_file}")
+
+          out_path_file.write_text(str(out), encoding="utf-8")
+          print(f"已生成安装包: {out} ({out.stat().st_size} bytes)")
+          PY
+          echo "asset_path=$(cat "$RUNNER_TEMP/release_asset_path")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        if: steps.version.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          TAG_EXISTS: ${{ steps.version.outputs.tag_exists }}
+          ASSET_PATH: ${{ steps.package.outputs.asset_path }}
+        run: |
+          set -euo pipefail
+          if [ "$TAG_EXISTS" = "true" ]; then
+            gh release create "$TAG" "$ASSET_PATH" \
+              --repo "$GH_REPO" \
+              --title "$TAG" \
+              --notes-file "$RUNNER_TEMP/release_notes.md" \
+              --latest
+          else
+            gh release create "$TAG" "$ASSET_PATH" \
+              --repo "$GH_REPO" \
+              --title "$TAG" \
+              --notes-file "$RUNNER_TEMP/release_notes.md" \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi
+          echo "已发布 Release: $TAG"
+
+      - name: Skip existing release
+        if: steps.version.outputs.publish != 'true'
+        shell: bash
+        run: echo "Release ${{ steps.version.outputs.tag }} 已存在，无需重复发布。"

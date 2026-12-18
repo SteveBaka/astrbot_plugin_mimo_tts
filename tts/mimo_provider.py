@@ -14,6 +14,7 @@ import aiohttp
 from astrbot.api import logger
 
 from .mimo_streaming import (
+    STREAM_PCM_FORMAT,
     MiMOStreamingMixin,
 )
 
@@ -153,7 +154,6 @@ class MiMOProvider(MiMOStreamingMixin):
         optimize_text_preview: bool = False,
         use_stream: bool = False,
         stream_timeout: int = 60,
-        on_first_ready=None,
     ) -> Optional[bytes]:
         """Synthesize text to audio bytes.
 
@@ -166,7 +166,8 @@ class MiMOProvider(MiMOStreamingMixin):
             text: The text to synthesize.
             voice: Voice ID override (uses self._voice if None).
             control_prompt: Control instructions for emotion/style (user role).
-            audio_format: Override audio format (mp3/wav/ogg/pcm).
+            audio_format: Override non-stream audio format (mp3/wav/ogg/pcm);
+                stream requests always use pcm16 and return WAV.
             model: Override synthesis model.
             optimize_text_preview: 官方 voicedesign 智能润色参数（仅设计模型生效）。
             use_stream: 仅 default 模型可请求 API stream=true；clone/design 忽略。
@@ -221,8 +222,11 @@ class MiMOProvider(MiMOStreamingMixin):
             # 官方参数：仅 voicedesign 支持，控制服务端对播报文本智能润色
             audio["optimize_text_preview"] = True
 
-        # P3 流式合成：仅 default 模型；clone/design 恒 stream=false
+        # P3 流式合成：仅 default 模型；clone/design 恒 stream=false。
+        # 流式请求必须用官方 pcm16，避免网关把每段音频各自编码成 MP3 分片。
         allow_stream = bool(use_stream) and not is_clone and not is_design
+        if allow_stream:
+            audio["format"] = STREAM_PCM_FORMAT
         payload: dict = {
             "model": model_name,
             "messages": messages,
@@ -240,11 +244,12 @@ class MiMOProvider(MiMOStreamingMixin):
         self._set_last_error("")
         logger.debug(
             "MiMO TTS request prepared: url=%s model=%s clone=%s design=%s "
-            "format=%s voice=%s has_user_prompt=%s tts_api_stream=%s",
+            "format=%s requested_format=%s voice=%s has_user_prompt=%s tts_api_stream=%s",
             url,
             model_name,
             is_clone,
             is_design,
+            audio["format"],
             fmt,
             "<data-url>" if is_clone else (voice_id or ""),
             bool(control_prompt),
@@ -259,17 +264,18 @@ class MiMOProvider(MiMOStreamingMixin):
                     stream_timeout,
                 )
                 result = await self._post_stream_once(
-                    url, headers, payload, fmt, stream_timeout, on_first_ready
+                    url, headers, payload, STREAM_PCM_FORMAT, stream_timeout
                 )
                 if result:
                     normalized_bytes, actual_format = result
                     self._last_output_format = actual_format
                     logger.debug(
                         "MiMO TTS: streaming synthesized %d chars -> %d bytes "
-                        "(requested=%s, actual=%s, tts_api_stream=true)",
+                        "(requested=%s, stream_request=%s, actual=%s, tts_api_stream=true)",
                         len(text),
                         len(normalized_bytes),
                         fmt,
+                        STREAM_PCM_FORMAT,
                         actual_format,
                     )
                     return normalized_bytes
@@ -281,6 +287,7 @@ class MiMOProvider(MiMOStreamingMixin):
                     e,
                 )
                 payload["stream"] = False
+                payload["audio"]["format"] = fmt
 
         total_attempts = self.max_retries + 1
         for attempt in range(1, total_attempts + 1):

@@ -14,7 +14,6 @@ v2.4.5 路由：
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
@@ -36,15 +35,6 @@ from ._helpers import send_audio
 from .auto_tts import _detect_emotion
 
 
-def _same_audio(a, b) -> bool:
-    """首片与完整音频是否同一份内容（大小相同即视为同片，避免重复发送）。"""
-    try:
-        pa, pb = Path(str(a)), Path(str(b))
-        return pa.exists() and pb.exists() and pa.stat().st_size == pb.stat().st_size
-    except OSError:
-        return False
-
-
 async def _send_voice(
     plugin,
     event: AstrMessageEvent,
@@ -63,17 +53,9 @@ async def _send_voice(
             source="stream_compat",
         )
     )
-    # 流式首音：provider 已先落盘首个完整分片，先发它把首音提前；
-    # 失败或无首片时退回完整音频。首片就是唯一分片时不再补发，
-    # 避免平台收到两条语音。
-    first = getattr(getattr(plugin, "synth", None), "last_first_audio", None)
-    if first and not _same_audio(first, audio_path):
-        if await send_audio(event, first):
-            plugin.synth.last_first_audio = None
-            logger.info("MiMO TTS: stream first-chunk voice sent uid=%s", uid)
-        elif not await send_audio(event, audio_path):
-            return
-    elif not await send_audio(event, audio_path):
+    # 只发送完整拼接后的音频：流式分片是同一段话音的连续片段，
+    # 提前发送首片会截断后文（MP3 分片每个都以帧同步头开头）。
+    if not await send_audio(event, audio_path):
         return
     logger.info(
         "MiMO TTS: voice sent via=event.send llm_stream=on "

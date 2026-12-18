@@ -158,7 +158,6 @@ class PluginBridgeMixin:
         source: str = "",
     ) -> Optional[Path]:
         """Run TTS and return the audio file path."""
-        self.synth.last_first_audio = None
         self.synth.last_meta = {}
         t0 = time.monotonic()
         try:

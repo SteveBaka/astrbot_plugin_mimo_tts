@@ -112,25 +112,9 @@ export const ConfigPage = {
       !!(config.stream_llm_tts_compat && config.enable_segmentation)
     );
 
-    const profileSummary = computed(() => {
-      let arr = [];
-      const raw = config.voice_profiles;
-      if (Array.isArray(raw)) {
-        arr = raw;
-      } else if (typeof raw === 'string' && raw.trim()) {
-        try {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) arr = parsed;
-        } catch (e) { /* ignore */ }
-      }
-      const counts = { default: 0, clone: 0, design: 0, sing: 0 };
-      arr.forEach(p => {
-        const modes = Array.isArray(p && p.modes) && p.modes.length ? p.modes : ['default'];
-        modes.forEach(m => {
-          if (Object.prototype.hasOwnProperty.call(counts, m)) counts[m] += 1;
-        });
-      });
-      return { total: arr.length, counts };
+    const profileSummary = ref({
+      total: 0,
+      counts: { default: 0, clone: 0, design: 0, sing: 0 },
     });
 
     function setTabId(id) {
@@ -250,10 +234,31 @@ export const ConfigPage = {
       }
     }
 
+    async function loadProfileSummary() {
+      try {
+        const res = await apiGet('profiles/summary');
+        if (!res) return;
+        const counts = res.counts || {};
+        profileSummary.value = {
+          total: Number(res.total || 0),
+          counts: {
+            default: Number(counts.default || 0),
+            clone: Number(counts.clone || 0),
+            design: Number(counts.design || 0),
+            sing: Number(counts.sing || 0),
+          },
+        };
+      } catch (e) { /* 摘要失败不阻塞配置读取 */ }
+    }
+
     async function fetchAndApplyConfig() {
       loading.value = true;
       try {
-        const [cfgRes, _prov] = await Promise.all([apiGet('config'), loadProviders()]);
+        const [cfgRes, _prov] = await Promise.all([
+          apiGet('config'),
+          loadProviders(),
+          loadProfileSummary(),
+        ]);
         if (cfgRes && cfgRes.config) {
           applyLoadedConfig(cfgRes.config);
         } else {
@@ -589,7 +594,7 @@ export const ConfigPage = {
             <strong>{{ profileSummary.total }} 个风格档案</strong>
           </div>
           <div class="hint-text">
-            支持默认 {{ profileSummary.counts.default }} · 克隆 {{ profileSummary.counts.clone }} · 设计 {{ profileSummary.counts.design }} · 唱歌 {{ profileSummary.counts.sing }}（不在此页提供裸 JSON 编辑，避免与档案页冲突）
+            支持默认 {{ profileSummary.counts.default }} · 克隆 {{ profileSummary.counts.clone }} · 设计 {{ profileSummary.counts.design }} · 唱歌 {{ profileSummary.counts.sing }}（档案独立保存在 profiles/ 数据文件，请前往「音色与风格档案」页管理）
           </div>
         </div>
         <router-link :to="section.linkTo || '/voices'" class="cmd-btn sm primary">

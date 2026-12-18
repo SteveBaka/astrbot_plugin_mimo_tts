@@ -63,8 +63,6 @@ class TTSSynthesizer(VoiceRoutingMixin):
         # 歌词润色回调（main.py 注入 _polish_lyrics_with_llm）：
         # None 或配置开关关闭时零影响（sing-mode-feature.md §4.3）
         self.lyrics_polisher = None
-        # 流式首音落盘文件（provider 首片回调产出）；非流式恒 None
-        self.last_first_audio: Optional[Path] = None
         # 最近一次合成的完整路由元数据，供上层在成功或异常时输出单条核心合成日志
         self.last_meta: dict = {}
 
@@ -365,22 +363,6 @@ class TTSSynthesizer(VoiceRoutingMixin):
             "text": final_text,
         }
 
-        tmp_dir = self._data_dir / "temp"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        ts = int(time.time() * 1000)
-
-        # 流式首音：首个完整容器分片到达即落盘，由回调方先发出去，
-        # 把首音延迟从「整段合成时长」压到「首片到达时间」。
-        first_audio: Optional[Path] = None
-
-        def _on_first_ready(chunk: bytes, chunk_fmt: str) -> None:
-            nonlocal first_audio
-            path = tmp_dir / f"mimo_{ts}_head.{chunk_fmt or actual_fmt_fallback}"
-            path.write_bytes(chunk)
-            first_audio = path
-
-        actual_fmt_fallback = str(fmt or "wav").lower()
-
         raw = await provider.synthesize(
             text=final_text,
             voice=voice_id or None,
@@ -395,7 +377,6 @@ class TTSSynthesizer(VoiceRoutingMixin):
             ),
             use_stream=use_stream,
             stream_timeout=self._config.stream_tts_timeout,
-            on_first_ready=_on_first_ready if use_stream else None,
         )
         if not raw:
             raise RuntimeError(provider.last_error or "MiMO TTS 合成失败，请查看日志。")
@@ -419,5 +400,4 @@ class TTSSynthesizer(VoiceRoutingMixin):
         ts = int(time.time() * 1000)
         out = tmp_dir / f"mimo_{ts}.{actual_fmt}"
         out.write_bytes(raw)
-        self.last_first_audio = first_audio
         return out

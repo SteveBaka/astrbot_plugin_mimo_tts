@@ -10,8 +10,10 @@ into a internal dict for backward-compatible property access.
 from __future__ import annotations
 
 import copy
+import json
 import re
-from typing import Any, ClassVar
+from pathlib import Path
+from typing import Any, ClassVar, Optional
 
 from astrbot.api import logger
 
@@ -26,6 +28,9 @@ from .polish import POLISH_PROMPT_DEFAULT
 from .style_lib import SING_DIRECT_PROMPT_DEFAULT, SING_TAG_PROMPT
 from .config_accessors import ConfigAccessorsMixin
 from .config_pools import ConfigPoolsMixin
+from .profile_store import ProfileStores
+
+_PROFILE_KEYS = ("voice_profiles", "scene_profiles")
 
 
 class ConfigManager(ConfigAccessorsMixin, ConfigPoolsMixin):
@@ -133,7 +138,7 @@ class ConfigManager(ConfigAccessorsMixin, ConfigPoolsMixin):
         "max_retries": 2,
     }
 
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, data_dir: Optional[Path] = None):
         raw_cfg: dict = config if isinstance(config, dict) else {}
         # AstrBotConfig: AstrBot 注入的配置对象，带 save_config() 才能落盘
         self._raw = raw_cfg
@@ -257,9 +262,56 @@ class ConfigManager(ConfigAccessorsMixin, ConfigPoolsMixin):
         if isinstance(self._cfg.get("output_settings"), dict):
             self._cfg["output_settings"].pop("nl_voice_command", None)
 
+        # 档案数据落到独立文件；旧配置键迁移成功后清成 "[]" 并随本次 save 落盘
+        if self._init_profile_stores(data_dir):
+            legacy_changed = True
         # 迁移结果落盘：否则每次重载都会重跑迁移，且磁盘残留旧键
         if legacy_changed:
             self.save()
+
+    def _init_profile_stores(self, data_dir: Optional[Path]) -> bool:
+        self._profile_stores = ProfileStores(
+            data_dir,
+            legacy_voice_raw=self._flat.get("voice_profiles", "[]"),
+            legacy_scene_raw=self._flat.get("scene_profiles", "[]"),
+        )
+        migration = self._profile_stores.migration
+        legacy_cleared = False
+        for flag, key in (
+            ("voice_legacy_cleared", "voice_profiles"),
+            ("scene_legacy_cleared", "scene_profiles"),
+        ):
+            if migration.get(flag):
+                self._flat[key] = "[]"
+                self._set_nested(key, "[]")
+                legacy_cleared = True
+        self._sync_profile_mirror()
+        return legacy_cleared
+
+    def _sync_profile_mirror(self) -> None:
+        """把档案池序列化到 _flat 供旧接口读取；不写回 _cfg，避免配置里复制快照。"""
+        stores = getattr(self, "_profile_stores", None)
+        if stores is None:
+            return
+        self._flat["voice_profiles"] = json.dumps(
+            stores.voice.list(), ensure_ascii=False, indent=2
+        )
+        self._flat["scene_profiles"] = json.dumps(
+            stores.scene.list(), ensure_ascii=False, indent=2
+        )
+
+    def _replace_profile_key(self, key: str, value: Any) -> bool:
+        if key == "voice_profiles":
+            return self.replace_voice_profiles(value)
+        return self.replace_scene_profiles(value)
+
+    def profile_store_error(self, kind: str = "voice") -> str:
+        """最近一次档案文件写入失败原因；空串表示无落盘错误。"""
+        stores = getattr(self, "_profile_stores", None)
+        if stores is None:
+            return ""
+        store = stores.voice if kind == "voice" else stores.scene
+        return store.last_error
 
     def _flatten(self, src: dict, dst: dict, path: tuple[str, ...] = ()) -> None:
         """Recursively flatten a nested dict into *dst* and build path mapping."""
@@ -301,7 +353,11 @@ class ConfigManager(ConfigAccessorsMixin, ConfigPoolsMixin):
 
         `_flat` 与嵌套 `_cfg` 同步更新；默认立即 `save_config()`，让
         WebUI / 命令写入与 Dashboard 保存在同一份磁盘配置上（重启不丢）。
+        档案键走独立文件存储，不写回插件配置。
         """
+        if key in _PROFILE_KEYS:
+            self._replace_profile_key(key, value)
+            return
         self._flat[key] = value
         self._set_nested(key, value)
         if persist:
@@ -332,12 +388,21 @@ class ConfigManager(ConfigAccessorsMixin, ConfigPoolsMixin):
     def bulk_update(self, values: dict, *, persist: bool = True) -> bool:
         """批量写入（一次落盘），用于 WebUI 整段配置保存。"""
         changed = False
+        profiles_touched = False
         for key, value in (values or {}).items():
+            if key in _PROFILE_KEYS:
+                # 档案键写文件存储；失败时保留原配置且整体返回 False
+                if not self._replace_profile_key(key, value):
+                    return False
+                profiles_touched = True
+                continue
             coerced = self._coerce_value(key, value)
             self._flat[key] = coerced
             self._set_nested(key, coerced)
             changed = True
-        return self.save() if (changed and persist) else False
+        if changed:
+            return self.save() if persist else False
+        return profiles_touched
 
     def save(self) -> bool:
         """Persist the live AstrBotConfig; no-op when unavailable (unit tests)."""
@@ -359,6 +424,7 @@ class ConfigManager(ConfigAccessorsMixin, ConfigPoolsMixin):
         WebUI 拿到的一定是最新已落盘值。
         """
         if not self._cfg:
+            self._sync_profile_mirror()
             return
         self._key_to_path = {}
         self._flat = {}
@@ -366,6 +432,7 @@ class ConfigManager(ConfigAccessorsMixin, ConfigPoolsMixin):
         for key, default_val in self._SCHEMA_DEFAULTS.items():
             if key not in self._flat:
                 self._flat[key] = copy.deepcopy(default_val)
+        self._sync_profile_mirror()
 
     _PRESET_BACKED_KEYS: ClassVar[tuple[str, ...]] = (
         "polish_prompt",

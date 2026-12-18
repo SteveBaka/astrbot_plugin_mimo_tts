@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """MiMO TTS 音频容器处理与 SSE 流式拉取 mixin。
 
-从 tts/mimo_provider.py 拆出：把字节格式归一化、完整容器判断、
-流式分片拼接与首片回调逻辑集中在一起，Provider 只负责请求编排。
+从 tts/mimo_provider.py 拆出：把字节格式归一化、流式分片拼接
+集中在一起，Provider 只负责请求编排。
 """
 
 from __future__ import annotations
@@ -19,6 +19,9 @@ from astrbot.api import logger
 DEFAULT_PCM_SAMPLE_RATE = 24000
 DEFAULT_PCM_CHANNELS = 1
 DEFAULT_PCM_SAMPLE_WIDTH = 2
+# 官方流式合成约定返回连续原始 PCM（24kHz / 单声道 / 16-bit），
+# 不能用 mp3 分片流，否则每片独立编码会在接缝处断续。
+STREAM_PCM_FORMAT = "pcm16"
 
 
 class MiMOStreamingMixin:
@@ -38,29 +41,6 @@ class MiMOStreamingMixin:
             wav_file.writeframes(audio_bytes)
         return buf.getvalue()
 
-    @staticmethod
-    def _is_complete_container(data: bytes) -> bool:
-        """判断单片是否自带完整容器头（RIFF / OggS / MP3 帧）。"""
-        return (
-            data.startswith(b"RIFF")
-            or data.startswith(b"OggS")
-            or MiMOStreamingMixin._looks_like_mp3(data)
-        )
-
-    @staticmethod
-    def _split_complete_chunks(decoded: list[bytes]) -> list[bytes]:
-        """流式首音快路径筛选。
-
-        网关分两种下发型：真·分片（首个 chunk 无容器头，必须全拼）与
-        「每个 chunk 都是独立完整音频」（可先发首段先出声）。只在前者
-        以外的情形切分，避免把半截 PCM 当成品播放。
-        """
-        if len(decoded) < 2:
-            return []
-        if not all(MiMOStreamingMixin._is_complete_container(c) for c in decoded):
-            return []
-        return decoded
-
     def _normalize_audio_bytes(
         self, audio_bytes: bytes, requested_format: str
     ) -> tuple[bytes, str]:
@@ -69,20 +49,21 @@ class MiMOStreamingMixin:
         当请求 wav 但 API 返回 mp3 时，自动将实际格式记录为 mp3 并发出警告，
         由调用方决定后续处理方式（当前 _do_tts 会用 actual_fmt 命名文件）。
         """
+        normalized = requested_format.lower().strip()
         if audio_bytes.startswith(b"RIFF"):
             return audio_bytes, "wav"
         if audio_bytes.startswith(b"OggS"):
             return audio_bytes, "ogg"
         if self._looks_like_mp3(audio_bytes):
-            if requested_format.lower().strip() in {"wav", "pcm"}:
+            if normalized in {"wav", "pcm", STREAM_PCM_FORMAT}:
                 logger.warning(
-                    "MiMO TTS: requested wav but API returned mp3; "
-                    "keeping actual format to avoid playback failure"
+                    "MiMO TTS: requested %s but API returned mp3; "
+                    "keeping actual format to avoid playback failure",
+                    normalized,
                 )
             return audio_bytes, "mp3"
 
-        normalized = requested_format.lower().strip()
-        if normalized in {"wav", "pcm"}:
+        if normalized in {"wav", "pcm", STREAM_PCM_FORMAT}:
             logger.info("MiMO TTS: received raw PCM bytes, wrapping into WAV container")
             return self._wrap_pcm_as_wav(audio_bytes), "wav"
 
@@ -145,14 +126,15 @@ class MiMOStreamingMixin:
     def _join_stream_chunks(
         self, decoded: list[bytes], requested_format: str
     ) -> tuple[bytes, str]:
-        """拼接流式分片。
+        """按顺序拼接流式分片。
 
-        实测部分兼容网关会把「完整 WAV/容器」逐分片下发；直接 b"".join 会得到
-        多 RIFF 头的坏文件（ffmpeg 时长可只有几十毫秒）。策略：
-        - 全是 RIFF → 各取 PCM data 再统一包一层 WAV
-        - 单个完整容器（mp3/ogg/wav）→ 直接用
-        - 多个完整容器 → 优先最后一片（通常是最新的完整帧），失败再试拼 PCM
-        - 否则当 raw PCM 拼接后 normalize
+        - 全是完整 WAV 容器（兼容网关把整段 WAV 逐片下发）→ 各取 PCM data
+          再统一包一层 WAV，避免多 RIFF 头导致只播第一片。
+        - 其余（MP3 帧流 / Ogg 页 / raw PCM / ID3 分段）→ 顺序拼成一条连续
+          比特流后归一化。MP3 分片每个都可能以帧同步头开头，不能因为单看
+          开头像 MP3 就把该片当成独立完整音频、只保留最大一片。
+        - pcm16 流式分片直接按字节顺序拼接，再包一层标准 WAV（24kHz /
+          单声道 / 16-bit），无任何编码接缝。
         """
         decoded = [c for c in decoded if c]
         if not decoded:
@@ -169,24 +151,6 @@ class MiMOStreamingMixin:
             last = decoded[-1]
             return self._normalize_audio_bytes(last, requested_format)
 
-        if len(decoded) > 1:
-            complete = [
-                c
-                for c in decoded
-                if c.startswith(b"RIFF")
-                or c.startswith(b"OggS")
-                or self._looks_like_mp3(c)
-            ]
-            if len(complete) == len(decoded):
-                # 多份完整容器：取最大者（通常信息量最全）
-                best = max(complete, key=len)
-                logger.warning(
-                    "MiMO TTS: stream returned %d complete containers; using largest (%d bytes)",
-                    len(complete),
-                    len(best),
-                )
-                return self._normalize_audio_bytes(best, requested_format)
-
         joined = b"".join(decoded)
         return self._normalize_audio_bytes(joined, requested_format)
 
@@ -197,18 +161,11 @@ class MiMOStreamingMixin:
         payload: dict,
         requested_format: str,
         stream_timeout: int,
-        on_first_ready=None,
     ) -> Optional[tuple[bytes, str]]:
-        """SSE 流式拉取音频片段并拼接；失败抛异常由上层降级非流式。
-
-        ``on_first_ready(bytes, fmt)``：网关按完整容器逐片下发时，收到第一片
-        即可回调落盘并先发首段语音，把首音延迟从「整段合成时长」压到
-        「第一片到达时间」。真·分片（无容器头）不回调，仍走全拼。
-        """
+        """SSE 流式拉取音频片段并拼接；失败抛异常由上层降级非流式。"""
         timeout = aiohttp.ClientTimeout(total=max(5, int(stream_timeout or 60)))
         session = aiohttp.ClientSession(timeout=timeout)
         chunks_b64: list[str] = []
-        first_ready_sent = False
         try:
             async with session.post(url, headers=headers, json=payload) as resp:
                 if not (200 <= resp.status < 300):
@@ -239,23 +196,6 @@ class MiMOStreamingMixin:
                         b64 = self._extract_stream_audio_b64(obj)
                         if b64:
                             chunks_b64.append(b64)
-                            if on_first_ready is None or first_ready_sent:
-                                continue
-                            head = base64.b64decode(b64)
-                            # 首片自带完整容器才敢先发，否则后续拼接会出坏音
-                            if self._is_complete_container(head):
-                                first_ready_sent = True
-                                try:
-                                    on_first_ready(
-                                        *self._normalize_audio_bytes(
-                                            head, requested_format
-                                        )
-                                    )
-                                except Exception as e:
-                                    logger.warning(
-                                        "MiMO TTS: stream first-chunk dispatch failed: %s",
-                                        e,
-                                    )
         finally:
             await session.close()
 

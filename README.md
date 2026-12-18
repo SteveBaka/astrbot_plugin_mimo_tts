@@ -20,15 +20,18 @@
 - [x]笑声 / 停顿 / 呼吸声 / 重音模式
 - [x]音量控制：轻声/正常/大声
 - [x]语速/音高：0.5-2.0x 语速，-12-+12 音高
-- [x]声音克隆 & 设计：支持自定义音色生成与调用
-- [x]人格助手 & 风格档案：读取 AstrBot 人格 prompt 一键生成声音风格档案；多个会话可引用同一档案，改档案即同步所有会话（运行时不读人格，不增加延迟）
+- [x]声音克隆 & 声音设计：统一由风格档案管理参考音频、设计描述、头像与试听，支持旧音色迁移
+- [x]人格助手 & 风格档案：读取 AstrBot 人格 prompt 一键编译声音风格档案（含默认导演场景字段）；档案支持默认 / 克隆 / 设计 / 唱歌多模式声明，多会话引用同一档案，改档案即同步
+- [x]场景风格档案库 & 导演融合：场景档案支持内置模板、AI 生成与增删改，风格档案可设置默认导演场景（优先级：单次覆盖 > 会话一次性 > 会话常驻 > 档案默认）
 - [x]输出模式切换：支持 默认 / 设计 / 克隆 三种 TTS 输出来源
 - [x]文字同步开关：可控制自动 TTS 时是否同时保留文字消息
 - [x]出音来源多选：语音输入强制出音、概率掷骰、自然语言朗读可 OR 共存；自然语言「用语音说/朗读…」直接合成
 - [x]创作型语音：LLM 工具 `mimo_story_tts` 先创作正文再朗读（如「用小花的语气读一段睡前小故事」）
 - [x]文本分段 TTS：长文本自动切分，每段独立掷骰出语音，命中段=文字+语音、未命中段=纯文字兜底（可配置丢弃），配合文字异步发送实现「先文字后语音」
 - [x]LLM 音色润色：调用 LLM 为文本注入 MiMO 音频标签，增强语音表现力
-- [x]Voice Studio WebUI：内置可视化管理界面，支持语音合成、音色管理、插件配置、会话管理；音色页可对克隆/设计风格池做 JSON 批量导入（合并/覆盖，兼容旧格式键名）
+- [x]Voice Studio V3 WebUI：星港主题插件页面，包含星港总览、合成工作台、音色与风格档案、引擎配置（6 分组 Tab）、会话绑定、运行日志、关于系统七个页面；Vue 模块化结构、本地零 CDN 资源、启动 HUD、页面跃迁动画与主题跟随 AstrBot
+- [x]AstrBot 原生日志观测：运行日志页直接读取 LogBroker 与落盘日志双源，合成输出结构化卡片，润色超时/失败单独 WARN，不额外落盘
+- [x]配置面整理：引擎配置按 6 分组 Tab 独立保存，支持未保存悬浮提示/放弃/恢复；配置项与 `/ttsconfig` 展示对齐
 - [x]配置即时落盘：Dashboard / Studio / 命令三处写入同步保存，重启或热重载不丢失；保存只提交改动字段
 - [x]错误原因透出：接口失败时直接返回具体报错原因
 - [x]多用户独立：每人独立设置，互不干扰
@@ -51,11 +54,27 @@
 1. **填 API Key**：插件配置 →「API 设置」→ 填入 `api_key`（MiMO 开放平台获取）并保存；
 2. **直接体验**：默认开启自动 TTS（LLM 回复自动生成语音）；`/mimo_say 你好呀` 手动合成，`/ttshelp` 查看常用命令；
 3. **进阶玩法**：`/presetlist` 一键预设风格、`/sing 小星星亮晶晶` 唱歌（风格库见「唱歌优化」）、`/voicedesign <音色名>` / `/voiceclone <音色名>` 快速切换自定义音色（创建在 WebUI 音色管理）；想要「发语音才回语音」就在输出设置的「出音来源」只勾「语音输入」，想要概率出音再勾「触发概率掷骰」，需要口令朗读则勾「自然语言朗读」；要让模型先编故事再读，开启「创作型语音」并在 AstrBot 工具面板启用 `mimo_story_tts`；
-4. **可视化操作**：Voice Studio 插件页面支持试听、音色/配置/会话管理、日志查看。
+4. **可视化操作**：打开 Voice Studio V3 插件页面，可在星港总览查看状态、合成工作台试听、音色与风格档案管理人格/场景/克隆/设计资产、引擎配置分 Tab 调整全局参数、会话绑定做精细化覆盖、运行日志查看原生日志与错误统计。
+
+## Voice Studio V3（插件页面）
+
+在 AstrBot 插件页面打开「MiMO TTS Voice Studio」，星港 V3 界面包含：
+
+| 页面 | 能力 |
+|------|------|
+| 星港总览 | 引擎状态、风格档案与会话数量、流式/导演状态、快速试听、子系统状态与最近日志 |
+| 合成工作台 | 文本合成、输出模式/音色/风格档案/导演场景选择、本次参数调整、预置灵感快捷标签与试听结果 |
+| 音色与风格档案 | 风格档案与场景档案的新建/编辑/删除、人格助手、AI 优化、头像与克隆参考音频、试听、批量导入导出与旧数据迁移 |
+| 引擎配置 | 6 分组 Tab 管理全局配置，当前页独立保存；未保存时提供悬浮保存/放弃控件与离开提示 |
+| 会话绑定 | 为每个对话独立绑定风格档案、导演场景与 TTS 行为覆盖，展示生效来源 |
+| 运行日志 | 读取 AstrBot 原生插件日志，按合成/润色/报错分类查看与时间窗口统计 |
+| 关于系统 | 插件版本、功能清单与运行状态 |
 
 ## 配置
 
 > 补充说明：v1.3.0之后本插件支持在鉴权上同时兼容 `api-key` 与 `Authorization: Bearer <API_KEY>` 两种请求头写法，以适配 MiMO 原生平台和部分 OpenAI / NewAPI 兼容代理；原有 `api-key` 方式仍然保留。
+
+> Dashboard 配置页与 Voice Studio 引擎配置页字段对齐；风格档案与场景档案自 v3.0.0 起独立保存在插件数据目录 `profiles/voice_profiles.json`、`profiles/scene_profiles.json`，由 Voice Studio「音色与风格档案」页统一管理。`voice_profiles`、`scene_profiles` 仅作旧版兼容占位（已从 Dashboard 隐藏）：升级首次启动自动迁移并备份，成功后旧配置键清空为 `"[]"`，此后以数据文件为唯一权威。
 
 | 配置项 | 说明 | 默认值 |
 |--------|------|--------|
@@ -84,14 +103,9 @@
 | `pause_enabled` | 停顿模式 | `false` |
 | `tts_example_inject` | 普通 TTS 风格示例注入（P2：按情感匹配示例池并入 user 通道；默认关） | `false` |
 | `tts_output_mode` | TTS 输出来源模式（default/design/clone） | `default` |
-| `clone_enabled` | 启用声音克隆（隐藏项，默认开） | `true` |
-| `design_enabled` | 启用声音设计（隐藏项，默认开） | `true` |
 | `design_model` | 音色设计模型 | `mimo-v2.5-tts-voicedesign` |
-| `design_voice_description` | 设计音色描述：可填 style_examples 分类名精确引用（如"温柔甜美"，自动补全词表提示+画面感示例，快速切换），或自由描述（官方词自动匹配示例池） | - |
-| `design_style_pool` | 设计音色风格控制池（JSON：name/description；留空回退全局描述）。配置页与音色管理页同源，音色页支持合并/覆盖两种批量导入 | `[]` |
-| `style_examples` | 风格示例池（导演模式先导，JSON：name/words/examples；design 描述命中风格词时自动并入参考示例） | 内置 6 类 |
-| `director_enabled` | 启用导演模式（/direct + WebUI 控制台；注入 default/克隆/唱歌） | `false` |
-| `director_parse_llm` | LLM 自由解析（内置场景/三维稿未命中时） | `false` |
+| `director_enabled` | 启用导演模式（/direct + WebUI 控制台；支持内置场景、角色、场景档案与三维稿，注入 default/克隆/唱歌，design 不注入） | `false` |
+| `director_parse_llm` | LLM 自由解析（内置场景、角色、场景档案与三维稿均未命中时，用 LLM 整理自然语言描述） | `false` |
 | `director_parse_llm_provider` | 导演解析专用 LLM Provider（留空回退润色→当前对话） | 空 |
 | `director_parse_prompt` | 导演解析提示词（`{text}` 占位；留空用内置模板） | 空 |
 | `director_timeout` | 导演解析超时（秒，0=不限） | `8` |
@@ -99,18 +113,15 @@
 | `director_characters_enabled` | 启用角色库（`/direct <角色名>`、WebUI 角色下拉） | `false` |
 | `character_voice_policy` | 角色音色策略：`keep` / `force` | `keep` |
 | `character_mode_policy` | 角色输出模式策略：`keep` / `bind`（design 不绑定） | `keep` |
-| `director_characters` | 角色库（JSON 数组；保存即生效） | 内置示例 |
+| `director_characters` | 角色库（JSON 数组；保存即生效；`voice` 可空=不改会话音色；旧角色可导入为风格档案） | 内置示例 |
+| `scene_profiles` | 旧版兼容占位（仅作首次迁移输入；运行时以 `profiles/scene_profiles.json` 为唯一权威，日常在音色页「场景档案」管理，迁移成功后清空为 `"[]"`） | `[]` |
 | `clone_model` | 音色克隆模型 | `mimo-v2.5-tts-voiceclone` |
-| `clone_voice_id` | 克隆音色 ID | - |
-| `clone_style_prompt` | 克隆音色自然语言风格控制 | - |
-| `clone_audio_tags` | 克隆音色音频标签控制 | - |
-| `clone_style_pool` | 克隆音色风格控制池（JSON：name/style/audio_tags；留空回退全局）。配置页与音色管理页同源，保存即落盘；音色页支持合并/覆盖两种批量导入 | `[]` |
 | `sing_styles` | 唱歌风格库（JSON，内置"小雪/小花"双组预设；tags 演绎词；style_tags 风格标签词；voice/speed/pitch 可选预设） | 内置示例 |
 | `sing_lyrics_polish` | 唱歌歌词 LLM 润色（关闭零影响） | `false` |
 | `sing_polish_llm_provider` | 唱歌润色 LLM Provider（留空回退通用润色 Provider） | 空 |
 | `sing_style_source` | 风格注入源（prompt=user 自然语言描述，默认，推荐；tag=仅收集风格标签写日志、不注入 assistant；off=仅 `(唱歌)`） | `prompt` |
 | `sing_polish_timeout` | 润色 LLM 超时（秒，0=不限） | `20` |
-| `sing_polish_cache_ttl` | 润色结果缓存（秒，0=关闭）；key 含模板/例句指纹，改 `sing_direct_prompt`/`sing_tag_prompt`/`style_examples` 后立即换缓存 | `600` |
+| `sing_polish_cache_ttl` | 润色结果缓存（秒，0=关闭）；key 含模板指纹，改 `sing_direct_prompt` / `sing_tag_prompt` 后立即换缓存 | `600` |
 | `sing_tag_prompt` | 风格标签筛选提示词（专业筛选专家，`{style}`/`{text}` 占位符；留空用内置新模板） | 内置模板 |
 | `sing_direct_prompt` | 演唱描述提示词（user 通道，专业演唱指导，`{text}`/`{style}` 占位符；留空用内置新模板） | 内置模板 |
 | `nl_sing_enabled` | 自然语言触发唱歌（正则快路径） | `false` |
@@ -134,10 +145,10 @@
 | `polish_prompt` | 润色提示词（专业语音润色专家，`{text}` 为原文占位符；留空用内置新模板） | - |
 | `polish_timeout` | 润色 LLM 超时（秒，0=不限）；超时降级为原文直接合成，避免推理型模型长时间思考拖慢语音 | `8` |
 | `optimize_text_preview` | 官方智能润色（仅设计模式，与 LLM 润色二选一） | `false` |
-| `persona_enabled` | 启用人格助手（WebUI 读取 AstrBot 人格一键生成风格档案；运行时不读人格，不增加任何延迟） | `true` |
-| `persona_llm_provider` | 人格编译 LLM Provider（留空用当前对话 Provider） | - |
-| `persona_compile_timeout` | 人格编译超时（秒，0=不限；编译是按钮触发的一次性动作） | `15` |
-| `voice_profiles` | 风格档案池（JSON；WebUI 音色页可视化编辑。会话按 `profile_id` 引用，改档案即同步所有引用它的会话） | `[]` |
+| `persona_enabled` | 启用人格助手（音色页新建档案时可从 AstrBot 人格编译风格与默认导演场景草稿；运行时不读人格） | `true` |
+| `persona_llm_provider` | 人格编译、AI 风格优化与场景 AI 生成默认模型（留空用 AstrBot 默认对话模型；弹窗内可临时切换） | - |
+| `persona_compile_timeout` | 人格编译 / AI 生成场景超时（秒，0=不限；按钮触发的一次性动作） | `15` |
+| `voice_profiles` | 旧版兼容占位（仅作首次迁移输入；运行时以 `profiles/voice_profiles.json` 为唯一权威，迁移成功后清空为 `"[]"`。日常在音色页可视化编辑，档案支持多模式声明、头像、克隆参考音频、设计描述与默认导演场景字段；会话按 `profile_id` 引用，改档案即同步所有引用它的会话） | `[]` |
 | `temperature` | 采样温度（0.0~1.5，TTS 建议 0.6） | `0.6` |
 | `top_p` | 核采样阈值（0.01~1.0） | `0.95` |
 | `timeout` | API 请求超时（秒） | `60` |
@@ -145,9 +156,9 @@
 
 ### 输出模式说明
 
-- `default`：使用插件默认音色或当前选中的普通内置音色。
-- `design`：优先使用当前已登记的设计音色描述，或配置中的 `design_voice_description` 进行合成。
-- `clone`：优先使用 `clone_voice_id` 对应的本地参考音频，或当前选中的已登记克隆音色进行合成。
+- `default`：使用当前风格档案 / 会话 / 全局配置的预置音色（优先级：单次请求 > 风格档案 > 会话 > 全局）。
+- `design`：优先使用当前风格档案的设计描述（`design_description`），缺失时回退会话 / 全局配置，模型为 `design_model`。
+- `clone`：优先使用当前风格档案绑定的克隆参考音频（`clone_audio_path`），模型为 `clone_model`。
 
 可通过命令 `/ttsswitch <default|design|clone>` 在运行时快速切换。
 
@@ -242,13 +253,13 @@
 - **双层 + 档案兜底**：会话常驻与「仅下一次」可同时存在；`once` 用尽后自动回到常驻场景；两者都未设置时回落到当前风格档案的「导演场景」默认值；优先级：单次覆盖 > 一次性 > 常驻 > 档案默认
 - **场景风格档案库**：Voice Studio 音色页「场景档案」分区管理（与音色档案解耦，可新建/编辑/删除、从内置模板复制、AI 生成场景草稿，并可将已填字段逐项确认是否覆盖）；风格档案默认导演场景可引用场景档案；会话页/合成页导演控制台也直接可选场景档案
 - **旧角色库迁移**：音色页顶部「导入旧角色库」可将 `director_characters` 幂等导入为风格档案（`char_<id>`，保留原角色库兼容）
-- **角色库**（v2.4.1）：配置「导演模式 → 角色库」JSON 权威，**保存即生效**；`/direct <角色名>` 应用  
+- **角色库**：配置「导演模式 → 角色库」JSON 或 Voice Studio 音色页维护，**保存即生效**；`/direct <角色名>` 应用  
 - **音色/模式策略**：`character_voice_policy`（keep/force）、`character_mode_policy`（keep/bind）；改动前写快照  
-- 内置场景：深夜电台 / 哄睡 / 元气早安 / 古风叙事 / 新闻播报 / emo 独白  
+- 内置场景：深夜电台 / 哄睡 / 元气早安 / 古风叙事 / 新闻播报 / emo 独白 / 深夜电话聊天  
 - 也可粘贴三维稿：`角色：…` / `场景：…` / `指导：…`  
 - 开启 **LLM 自由解析** 后可直接输入自然语言场景描述  
 - 注入 **default / 克隆 / 唱歌** 的 user 控制通道；**design 不注入**  
-- **Voice Studio**：合成页「导演模式（控制台）」与会话管理编辑区均可应用/分层清除；列表展示「常驻：… · 一次性：…」、档案默认场景兜底与进入前快照，与命令同一会话状态  
+- **Voice Studio**：合成工作台「导演模式（控制台）」与会话绑定编辑区均可应用/分层清除；列表展示「常驻：… · 一次性：…」、档案默认场景兜底与进入前快照，与命令同一会话状态  
 
 ### 唱歌风格组（管理）
 ```
@@ -305,40 +316,26 @@
 /voice [音色ID]           # 查看/切换内置音色
 /voices                    # 列出所有内置音色
 /ttsswitch <模式>          # 切换 default / design / clone 输出模式
-/voiceclone [档案名]       # 列出或切换克隆风格档案（管理在 WebUI 音色管理）
-/voicedesign [档案名]      # 列出或切换设计风格档案（管理在 WebUI 音色管理）
+/voiceclone [档案名]       # 列出或切换克隆风格档案（管理在 Voice Studio 音色与风格档案）
+/voicedesign [档案名]      # 列出或切换设计风格档案（管理在 Voice Studio 音色与风格档案）
 ```
 
 #### 声音设计（VoiceDesign）
 
-- 当前按官方能力接入 `mimo-v2.5-tts-voicedesign` 模型。
-- 插件配置中的"设计音色描述"用于全局控制设计音色风格。
-- 在 WebUI「音色与风格档案」新建或编辑风格档案并填写「音色描述」（亦可用人格助手一键生成草稿）；`/voicedesign [档案名]` 负责列出与快速切换。
-- `mimo-v2.5-tts-voicedesign` 会直接读取 `user` 消息中的音色描述文本来生成定制音色，不依赖普通 TTS 的预置 `audio.voice`。
-- 当输出模式切换为 `design` 时，插件会改用 `design_model` 发起合成，并优先采用当前风格档案的音色描述或配置中的 `design_voice_description`。
-- 从旧版本升级上来时，音色管理页顶部会自动检测旧自定义音色并提供「一键迁移为风格档案」。
-- **WebUI 试听一键保存（v2.2.5）**：Voice Studio 合成页选择「设计」模式后出现「设计描述」输入框——改描述即实时试听（`/tts` 接口按 `design_description` override，仅本次合成不落库）；试听满意点「保存为设计音色」（ID 留空用描述）→ 注册并自动选中，随时在「音色」下拉切换回听。调描述 → 试听 → 保存，设计音色体验闭环。
-- 设计音色风格控制池：配置面板「声音设计 → 设计音色风格控制池（JSON）」是 design 音色描述的权威配置点（与「唱歌风格库」同款 JSON 编辑器：`name`=设计音色 ID、`description`=音色描述，**可填「风格示例池」分类名如「温柔甜美」精确引用**，留空 = 用全局 `design_voice_description`）——改配置即合成生效；WebUI「保存为设计音色」与音色管理页卡片编辑写入同一配置池，双向联动；音色管理页「设计音色风格控制池」区块可行内编辑并复制整池 JSON 备份。该池 + 风格示例池 + 克隆音色风格控制池构成导演模式素材库（角色/场景/指导三维刻画可直接引用）。
+- 当前按官方能力接入 `mimo-v2.5-tts-voicedesign` 模型；设计描述直接放入 `user` 消息，不依赖普通 TTS 的 `audio.voice`。
+- 在 Voice Studio「音色与风格档案」新建或编辑风格档案并填写「音色描述」；可用人格助手一键生成草稿，也可用 AI 优化。
+- 输出模式为 `design` 时使用 `design_model`，优先采用当前风格档案的 `design_description`；档案未填写时回退会话 / 全局配置。
+- 风格档案可声明适用模式（默认 / 克隆 / 设计 / 唱歌），并支持头像、试听与多会话引用同步。
+- 从旧版本升级时，音色页顶部会自动检测旧自定义音色并提供「一键迁移为风格档案」。
 
 #### 声音克隆（VoiceClone）
 
-- 当前按官方能力接入 `mimo-v2.5-tts-voiceclone` 模型。
-- 克隆参考音频直接在 WebUI「音色与风格档案」的风格档案里上传或选择；`/voiceclone [档案名]` 负责列出与快速切换。
-- **推荐上传位置：AstrBot 数据目录下的 `data/plugin_data/astrbot_plugin_mimo_tts/clone/` 文件夹。**
-- 插件启动时会自动创建该 `clone/` 目录，也可以直接把待克隆音频放进去，创建时选「用这个文件创建」。
-- 按 AstrBot 插件开发规范，大文件应尽量放在 `data/plugin_data/{plugin_name}/` 下，因此 clone 参考音频按该规范存放，而不是继续放在插件代码目录中。
-- 已加入本地文件存在性、文件类型、最小体积校验。
-- 插件不会调用不存在的"预注册接口"；会在真正合成时，将参考音频转成 `data:{MIME_TYPE};base64,...` 后通过 `chat/completions` 的 `audio.voice` 传给官方 `mimo-v2.5-tts-voiceclone` 模型。
-- 创建/切换克隆音色后，可配合 `/ttsswitch clone` 进入克隆输出模式。
-- 支持通过以下两个配置项细化克隆音色的输出风格（现可以通过开启LLM 音色润色功能自动调用）：
-  - `clone_style_prompt`：自然语言风格控制（v2.2.0 起描述中的官方风格词如"温柔/磁性"自动提取并追加分类结构化提示；可填 `style_examples` 分类名如「温柔甜美」精确引用示例池条目）
-  - `clone_audio_tags`：音频标签控制
-- 若这两个配置留空，则保持官方 API 默认行为，不额外注入控制文本。
-- **WebUI 试听一键保存（v2.2.6）**：Voice Studio 合成页克隆模式下，「克隆音色风格控制」输入框随当前所选音色联动显示其专属风格（无则显示全局），实时试听、仅本次合成；点「保存为音色风格」将当前风格保存为该克隆音色的专属风格。
-- **克隆音色风格控制池（v2.2.7/v2.2.8；v2.4.7 起 Voice Studio 配置页同步提供该 JSON 编辑器）**：**配置面板「声音克隆 → 克隆音色风格控制池（JSON）」是 per-voice 风格/标签的权威配置点**（与「唱歌风格库」同款 JSON 编辑器：`name`=克隆音色 ID、`style`=风格控制、`audio_tags`=音频标签，留空 = 用全局）——改配置即合成立即生效；WebUI 合成页/音色管理页的保存写入同一配置池，双向联动；音色管理页风格控制池区块可行内编辑并复制整池 JSON 备份。
-- `/voiceclone` 支持以下用法：
-  - `/voiceclone <档案名>`：快速切换到带参考音频的克隆风格档案。
-  - `/voiceclone`（无参数）：列出当前所有可用的克隆风格档案。
+- 当前按官方能力接入 `mimo-v2.5-tts-voiceclone` 模型；合成时把参考音频转为 `data:{MIME_TYPE};base64,...` 后通过 `chat/completions` 的 `audio.voice` 传入官方模型。
+- 克隆参考音频在 Voice Studio「音色与风格档案」中上传或选择已有文件；`/voiceclone [档案名]` 负责列出与快速切换。
+- 推荐存放位置：AstrBot 数据目录下的 `data/plugin_data/astrbot_plugin_mimo_tts/clone/`。插件启动时自动创建该目录，也可直接放入待克隆音频，创建档案时选择「用这个文件创建」。
+- 已加入本地文件存在性、文件类型与最小体积校验；创建/切换克隆档案后可配合 `/ttsswitch clone` 进入克隆输出模式。
+- 克隆风格控制（`style_hint`、`clone_style_prompt`、`clone_audio_tags`）随风格档案保存，可在音色页试听并用 LLM 音色润色细化输出表现；留空保持官方 API 默认行为。
+- 旧自定义克隆音色可在音色页一键迁移为风格档案。
 
 ##### VoiceClone 快速示例
 
@@ -352,7 +349,7 @@ AstrBot/
 ```
 
 ```bash
-# 先在 WebUI 音色管理（风格档案 / 已配置音色）创建克隆音色 my_clone 并绑定参考音频
+# 先在 Voice Studio「音色与风格档案」创建克隆风格档案 my_clone 并绑定参考音频
 /voiceclone my_clone
 /ttsswitch clone
 /mimo_say 这是一段使用克隆音色生成的测试语音
@@ -440,6 +437,12 @@ AstrBot/
 - 当前版本已增强接口失败提示。
 - 当 TTS 合成、声音设计、声音克隆调用失败时，插件会尽量直接返回接口错误原因，便于排查配置、鉴权或请求参数问题。
 
+### 运行日志与观测
+
+- 运行日志页直接读取 AstrBot 原生插件日志（内存 LogBroker 与落盘日志文件双源只读），不再由插件自建日志文件，减少额外磁盘与资源占用。
+- 每次合成汇总为 1 条结构化卡片，记录来源、输出模式、风格档案、音色、格式、耗时、大小、流式状态与文本摘要；润色超时或失败单独输出 WARN。
+- 支持合成 / 润色 / 报错分类 Tab、时间窗口统计与首页健康状态联动；展示文本按长度截断，兼顾排查效率与隐私。
+
 ## 使用示例
 
 ```bash
@@ -490,6 +493,8 @@ AstrBot/
 
 ## 技术说明
 
+- 运行要求：AstrBot `>=4.30,<5`、Python 3.12+；WebAPI 使用 `astrbot.api.web` 的 `json_response` / `request`
+- 模块化结构：`main.py` 保留生命周期、钩子、LLM 工具与命令路由；共享桥接在 `core/plugin_bridge.py`；业务按 `core/`、`handlers/`、`tts/`、`webapi/` 与 `views/studio/` 拆分
 - API 认证使用 `api-key` 头（符合官方规范）
 - 控制指令放在 `user` role，待合成文本放在 `assistant` role
 - 支持 mp3/wav/ogg 音频格式
@@ -510,6 +515,8 @@ AstrBot/
 - 资源释放：插件卸载时自动关闭 HTTP session 等资源，避免连接泄漏。
 
 ## 更新日志
+
+- 2026-12-18，**v3.0.0** 更新：Voice Studio V3 星港前端、风格/场景档案与导演默认场景融合、AstrBot 原生日志观测、WebAPI/配置/合成模块化拆分与 AstrBot 4.30.5 公共 API 适配、插件版本读取修复；详见 CHANGELOG.md。
 
 - 2026-10-31，**v2.4.7** 更新：配置持久化修复（Issue #13，WebUI/命令写入即落盘）、Studio 配置页补齐克隆音色风格池与改动字段提交、配置读取/类型加固、默认模板单一来源与 schema 漂移自检；详见 CHANGELOG.md。
 
@@ -631,7 +638,6 @@ AstrBot/
 4月30日更：唱歌模式我也力竭了，还特地上了兜底机制，让输出音色（至少？）可被控制，最后我还是推荐**中文环境下**指定使用**茉莉**作为唱歌音色，我认为是声调相对最舒服的那一档。
 
 5月26日更新：吹水时看到有群u有tts分段回复的想法，所以就加入了 `分段输出` 的功能。虽然这一版发布其实有一点点问题，就是首段话的转换概率极低和不能一点点的拆分，不过还是尽力让插件有点效果，后续我尝试有没有其他方案给我一点思路（
-
 
 5月28日更：先前制作的[voice_studio_webUI](https://github.com/SteveBaka/voice_studio_webUI)最后还是决定并入插件中，主要还是为了简化上传**voiceclone**所需要的音频文件的操作；并且使用新支持的 `plugin-page` 功能，这样解决了需要暴露端口的问题，并且还可以快速预览语音的合成效果，美滋滋）
 

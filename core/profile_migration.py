@@ -306,13 +306,29 @@ def migrate_legacy_to_profiles(plugin: Any) -> dict:
                 profiles.append(normalized)
                 created += 1
 
-    # 统一归一化并写入 voice_profiles
+    # 统一归一化并写入风格档案数据文件
     final_profiles = [
         p for p in (normalize_voice_profile(item) for item in profiles) if p is not None
     ]
-    plugin.config.set(
-        "voice_profiles", json.dumps(final_profiles, ensure_ascii=False, indent=2)
-    )
+    replace_profiles = getattr(plugin.config, "replace_voice_profiles", None)
+    if callable(replace_profiles):
+        if not replace_profiles(final_profiles):
+            err = ""
+            error_getter = getattr(plugin.config, "profile_store_error", None)
+            if callable(error_getter):
+                err = error_getter("voice")
+            return {
+                "status": "error",
+                "error": f"无法写入风格档案数据文件{('：' + err) if err else ''}",
+                "created": 0,
+                "merged": 0,
+                "sessions_updated": 0,
+                "backup_files": [],
+            }
+    else:
+        plugin.config.set(
+            "voice_profiles", json.dumps(final_profiles, ensure_ascii=False, indent=2)
+        )
 
     # 更新引用旧音色的会话
     sessions_updated = 0

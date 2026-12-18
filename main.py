@@ -77,11 +77,11 @@ class MiMoTTSPlugin(PluginBridgeMixin, Star):
     def __init__(self, context: Context, config: Optional[dict] = None):
         super().__init__(context)
 
-        self.config = ConfigManager(config or {})
-        self.config.check_schema_consistency(getattr(config, "schema", None))
-        migrate_sing_styles(self.config, config)
         self._plugin_dir = Path(__file__).resolve().parent
         self._data_dir = Path(StarTools.get_data_dir())
+        self.config = ConfigManager(config or {}, data_dir=self._data_dir)
+        self.config.check_schema_consistency(getattr(config, "schema", None))
+        migrate_sing_styles(self.config, config)
         # 跨钩子共享语音去重（decorate / on_llm_response / background）
         self._voice_dedup = VoiceDedupStore()
 

@@ -230,6 +230,9 @@ class ConfigAccessorsMixin:
     @property
     def scene_profiles(self) -> list[dict]:
         """场景风格档案库：list[SceneProfile]，详见 core/scene_profile.py。"""
+        stores = getattr(self, "_profile_stores", None)
+        if stores is not None:
+            return stores.scene.list()
         return normalize_scene_profiles(self._flat.get("scene_profiles", "[]"))
 
     def get_scene_profile(self, scene_id: str) -> Optional[dict]:
@@ -329,6 +332,9 @@ class ConfigAccessorsMixin:
     @property
     def voice_profiles(self) -> list[dict]:
         """风格档案列表：list[VoiceProfile]，详见 core/voice_profile.py。"""
+        stores = getattr(self, "_profile_stores", None)
+        if stores is not None:
+            return stores.voice.list()
         return normalize_voice_profiles(self._flat.get("voice_profiles", "[]"))
 
     def get_voice_profile(self, profile_id: str) -> Optional[dict]:
