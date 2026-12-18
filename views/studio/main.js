@@ -38,7 +38,7 @@ const App = {
     let unsubContext = null;
     let removeAfterEach = null;
 
-    const versionLabel = computed(() => studioStore.pluginVersion || 'v2.4.7');
+    const versionLabel = computed(() => studioStore.pluginVersion || 'unknown');
 
     function syncTheme(darkFlag) {
       if (typeof darkFlag !== 'boolean') return;

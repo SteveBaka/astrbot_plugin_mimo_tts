@@ -10,7 +10,7 @@ def _plugin_version() -> str:
     """Read version from metadata.yaml (plugin root is parent of this file's package)."""
     from ..core.plugin_meta import read_plugin_version
 
-    return read_plugin_version(Path(__file__).resolve().parent)
+    return read_plugin_version(Path(__file__).resolve().parent.parent)
 
 
 async def api_health(plugin):
